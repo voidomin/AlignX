@@ -405,7 +405,7 @@ class App {
         if (!this.currentRunId) {
             const targetId = (preferredPreviewId && this.selectedPDBs.includes(preferredPreviewId))
                 ? preferredPreviewId
-                : this.selectedPDBs[this.selectedPDBs.length - 1];
+                : this.selectedPDBs.at(-1);
             void this.viewer3D.loadSingleStructure(targetId, this.chainSelections[targetId]);
             void this._refreshStandaloneLigands();
         }

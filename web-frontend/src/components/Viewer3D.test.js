@@ -1385,5 +1385,130 @@ describe('Viewer3D', () => {
             v.exitStoryTour();
             expect(v.element.querySelector('#hud-story-tour').classList.contains('hidden')).toBe(true);
         });
+
+        it('exercises studio controls, surface options, slab clipping, ortho camera, zoom, HUD toggles, and single-structure ligand/residue focus', async () => {
+            const v = makeViewer();
+            v.setDefaultStyle('stick');
+            expect(v.currentStyle).toBe('stick');
+            v.setDefaultStyle('cartoon');
+
+            mockViewer.setSlab = vi.fn();
+            mockViewer.setProjection = vi.fn();
+            mockViewer.zoom = vi.fn();
+            mockViewer.getView = vi.fn(() => [0, 0, 0, 1, 0, 0, 0, 1]);
+            mockViewer.setView = vi.fn();
+            mockViewer.getModel.mockReturnValue({
+                selectedAtoms: vi.fn((sel) => {
+                    if (sel?.resn === 'ATP') return [{ resn: 'ATP', resi: 400, chain: 'A', hetflag: true, b: 22 }];
+                    return [
+                        { resn: 'ALA', resi: 1, chain: 'A', atom: 'CA', hetflag: false, b: 15 },
+                        { resn: 'GLY', resi: 2, chain: 'B', atom: 'CA', hetflag: false, b: 35 },
+                    ];
+                }),
+            });
+
+            await v.loadSingleStructure('1ATP', 'B');
+            expect(mockViewer.zoomTo).toHaveBeenCalledWith({ chain: 'B' });
+
+            v.focusSingleChain('A');
+            expect(mockViewer.zoomTo).toHaveBeenCalledWith({ chain: 'A' });
+            v.focusSingleChain(null);
+
+            const visBtn = v.element.querySelector('.hud-vis-toggle');
+            expect(visBtn).not.toBeNull();
+            visBtn.click();
+            expect(v.hiddenKeys.size).toBe(1);
+            v.element.querySelector('.hud-vis-toggle').click();
+            expect(v.hiddenKeys.size).toBe(0);
+
+            v.showLigandBindingSite(0, 'ATP_A_400', [{ resn: 'LYS', chain: 'A', resi: 72 }], 'hydrophobicity');
+            expect(mockViewer.addStyle).toHaveBeenCalledWith(expect.objectContaining({ resn: 'ATP' }), expect.any(Object));
+            v.highlightResidue(0, 'A', 72, null);
+            expect(mockViewer.zoomTo).toHaveBeenCalledWith({ chain: 'A', resi: 72 });
+
+            await v.setColorScheme('hydrophobicity');
+            await v.setColorScheme('charge');
+            await v.setColorScheme('bfactor');
+            v.setStyleRepresentation('cross');
+
+            v.element.querySelector('#btn-toggle-surface').click();
+            const surfType = v.element.querySelector('#select-surface-type');
+            surfType.value = 'VDW';
+            surfType.dispatchEvent(new Event('change'));
+            const surfColor = v.element.querySelector('#select-surface-color');
+            surfColor.value = 'hydrophobicity';
+            surfColor.dispatchEvent(new Event('change'));
+            surfColor.value = 'charge';
+            surfColor.dispatchEvent(new Event('change'));
+            const opSlider = v.element.querySelector('#slider-surface-opacity');
+            opSlider.value = '60';
+            opSlider.dispatchEvent(new Event('input'));
+
+            const slabSlider = v.element.querySelector('#slider-slab-clip');
+            slabSlider.value = '40';
+            slabSlider.dispatchEvent(new Event('input'));
+            slabSlider.value = '0';
+            slabSlider.dispatchEvent(new Event('input'));
+            expect(mockViewer.setSlab).toHaveBeenCalled();
+
+            const orthoChk = v.element.querySelector('#chk-ortho-camera');
+            orthoChk.checked = true;
+            orthoChk.dispatchEvent(new Event('change'));
+            expect(mockViewer.setProjection).toHaveBeenCalledWith('orthographic');
+
+            v.element.querySelector('#btn-zoom-in').click();
+            v.element.querySelector('#btn-zoom-out').click();
+            expect(mockViewer.zoom).toHaveBeenCalledWith(1.25);
+            expect(mockViewer.zoom).toHaveBeenCalledWith(0.8);
+
+            const hetChk = v.element.querySelector('#chk-show-hetatms');
+            hetChk.checked = false;
+            hetChk.dispatchEvent(new Event('change'));
+            const watChk = v.element.querySelector('#chk-show-waters');
+            watChk.checked = true;
+            watChk.dispatchEvent(new Event('change'));
+            const fastChk = v.element.querySelector('#chk-fast-backbone');
+            fastChk.checked = true;
+            fastChk.dispatchEvent(new Event('change'));
+
+            const hudChk = v.element.querySelector('#chk-hide-hud');
+            hudChk.checked = true;
+            hudChk.dispatchEvent(new Event('change'));
+            expect(v.hudHidden).toBe(true);
+
+            v.setCameraPreset('back');
+            v.setCameraPreset('bottom');
+            expect(mockViewer.setView).toHaveBeenCalled();
+
+            v.element.querySelector('#btn-screenshot-hidpi').click();
+            v.element.querySelector('#btn-clear-annotations').click();
+        });
+
+        it('steps through hetatm, residue, and surface story tour chapters and handles ambient quick sample click', async () => {
+            const onQuickPreviewPdb = vi.fn();
+            const v = new Viewer3D({ onQuickPreviewPdb });
+            v.render();
+            v.init3Dmol();
+
+            v.element.querySelector('.ambient-sample-btn[data-sample-pdb="1EMA"]').click();
+            expect(onQuickPreviewPdb).toHaveBeenCalledWith('1EMA');
+
+            await v.playStoryTour({
+                id: 'multi',
+                title: 'Multi Step Tour',
+                pdbId: '1ATP',
+                icon: 'flare',
+                chapters: [
+                    { title: '1', kidStory: 'Step 1', deepDive: 'D1', cameraAction: { style: 'cartoon', colorScheme: 'spectrum', showHetatms: true, focusHetatm: 'ATP', fallbackResi: [72], chain: 'A', ghostOpacity: 0.3, surface: true } },
+                    { title: '2', kidStory: 'Step 2', deepDive: 'D2', cameraAction: { focusResi: [72], chain: 'A', surface: false } },
+                ],
+            });
+            expect(v.isSurfaceVisible).toBe(true);
+            v.element.querySelector('#story-tour-next-btn').click();
+            expect(v.isSurfaceVisible).toBe(false);
+            v.element.querySelector('#story-tour-prev-btn').click();
+            v.element.querySelector('#story-tour-close-btn').click();
+            expect(v.activeTour).toBeNull();
+        });
     });
 });

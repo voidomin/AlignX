@@ -1450,7 +1450,7 @@ export class Viewer3D {
                 throw new Error(`Structure ${pdbId} unavailable (${response.status})`);
             }
             const pdbData = await response.text();
-            if (!pdbData || !pdbData.trim()) {
+            if (!pdbData?.trim()) {
                 throw new Error(`Empty structure coordinate file returned for ${pdbId}`);
             }
             if (!this.viewer) return;
@@ -1496,21 +1496,33 @@ export class Viewer3D {
     }
 
     async playStoryTour(tour) {
-        if (!tour || !tour.pdbId) return;
+        if (!tour?.pdbId) return;
         this.activeTour = tour;
         this.activeTourStep = 0;
         await this.loadSingleStructure(tour.pdbId);
         this._applyTourStep(0);
     }
 
+    _resolveTourTargetSelection(act) {
+        if (act.focusHetatm) {
+            const model = this.viewer.getModel?.();
+            const hetAtoms = model?.selectedAtoms?.({ resn: act.focusHetatm }) || [];
+            if (hetAtoms.length > 0) return { resn: act.focusHetatm };
+            return act.fallbackResi ? { chain: act.chain, resi: act.fallbackResi } : {};
+        }
+        if (act.focusResi) {
+            return act.chain ? { chain: act.chain, resi: act.focusResi } : { resi: act.focusResi };
+        }
+        return null;
+    }
+
     _applyTourStep(stepIndex) {
         if (!this.activeTour) return;
         this.activeTourStep = stepIndex;
         this._renderTourOverlay();
-        const chapter = this.activeTour.chapters[stepIndex];
-        if (!chapter?.cameraAction || !this.viewer) return;
+        const act = this.activeTour.chapters[stepIndex]?.cameraAction;
+        if (!act || !this.viewer) return;
 
-        const act = chapter.cameraAction;
         if (act.style) {
             this.currentStyle = act.style;
             this._updateStylePickerUI();
@@ -1532,28 +1544,12 @@ export class Viewer3D {
             this.toggleSurface(false);
         }
 
-        if (act.focusHetatm) {
-            const model = this.viewer.getModel?.();
-            const hetAtoms = model?.selectedAtoms?.({ resn: act.focusHetatm }) || [];
-            const sel = hetAtoms.length > 0
-                ? { resn: act.focusHetatm }
-                : (act.fallbackResi ? { chain: act.chain, resi: act.fallbackResi } : {});
-            if (this.viewer.addStyle) {
-                this.viewer.addStyle(sel, {
-                    stick: { color: HIGHLIGHT_COLOR, radius: 0.38 },
-                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.45 },
-                });
-            }
-            this.viewer.zoomTo(sel);
-        } else if (act.focusResi) {
-            const sel = act.chain ? { chain: act.chain, resi: act.focusResi } : { resi: act.focusResi };
-            if (this.viewer.addStyle) {
-                this.viewer.addStyle(sel, {
-                    stick: { color: HIGHLIGHT_COLOR, radius: 0.42 },
-                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.55 },
-                    cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 },
-                });
-            }
+        const sel = this._resolveTourTargetSelection(act);
+        if (sel) {
+            const highlightStyle = act.focusHetatm
+                ? { stick: { color: HIGHLIGHT_COLOR, radius: 0.38 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.45 } }
+                : { stick: { color: HIGHLIGHT_COLOR, radius: 0.42 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.55 }, cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 } };
+            this.viewer.addStyle?.(sel, highlightStyle);
             this.viewer.zoomTo(sel);
         } else if (act.zoomAll) {
             this.viewer.zoomTo();
@@ -1664,6 +1660,32 @@ export class Viewer3D {
         return structure.mustangChain ? { chain: structure.mustangChain } : {};
     }
 
+    _highlightSingleLigand(ligandId) {
+        const [ligResn, ligChain, ligResiRaw] = String(ligandId).split('_');
+        const ligResi = Number.parseInt(ligResiRaw, 10);
+        const ligSel = !Number.isNaN(ligResi) && ligChain
+            ? { resn: ligResn, chain: ligChain, resi: ligResi }
+            : { resn: ligResn, hetflag: true };
+        this.viewer.addStyle?.(ligSel, {
+            stick: { color: HIGHLIGHT_COLOR, radius: 0.36 },
+            sphere: { color: HIGHLIGHT_COLOR, scale: 0.42 },
+        });
+        return ligSel;
+    }
+
+    _resolveContactHighlightColors(item, target, colorMode) {
+        if (colorMode === 'hydrophobicity') {
+            const c = getResidueHydrophobicityColor(item.resn || item.residue);
+            return [c, c];
+        }
+        if (colorMode === 'charge') {
+            const c = getResidueChargeColor(item.resn || item.residue);
+            return [c, c];
+        }
+        const fallback = target ? target.color : '#8B5CF6';
+        return [fallback, fallback];
+    }
+
     showLigandBindingSite(structureIndex, ligandId, interactions, colorMode = 'default') {
         if (!this.viewer) return;
 
@@ -1677,37 +1699,14 @@ export class Viewer3D {
         const focusSelections = [];
 
         if (isSingleMode && ligandId) {
-            const parts = String(ligandId).split('_');
-            const ligResn = parts[0];
-            const ligChain = parts[1];
-            const ligResi = Number.parseInt(parts[2], 10);
-            const ligSel = !Number.isNaN(ligResi) && ligChain
-                ? { resn: ligResn, chain: ligChain, resi: ligResi }
-                : { resn: ligResn, hetflag: true };
-            if (this.viewer.addStyle) {
-                this.viewer.addStyle(ligSel, {
-                    stick: { color: HIGHLIGHT_COLOR, radius: 0.36 },
-                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.42 },
-                });
-            }
-            focusSelections.push(ligSel);
+            focusSelections.push(this._highlightSingleLigand(ligandId));
         }
 
         (interactions || []).forEach(item => {
             const resi = isSingleMode ? (item.aligned_resi ?? item.resi) : item.aligned_resi;
             if (resi === null || resi === undefined) return;
             const chain = isSingleMode ? (item.chain || target?.sourceChain || undefined) : targetChain;
-
-            let stickColor = target ? target.color : '#8B5CF6';
-            let cartoonColor = target ? target.color : '#8B5CF6';
-
-            if (colorMode === 'hydrophobicity') {
-                stickColor = getResidueHydrophobicityColor(item.resn || item.residue);
-                cartoonColor = stickColor;
-            } else if (colorMode === 'charge') {
-                stickColor = getResidueChargeColor(item.resn || item.residue);
-                cartoonColor = stickColor;
-            }
+            const [stickColor, cartoonColor] = this._resolveContactHighlightColors(item, target, colorMode);
 
             const sel = chain ? { chain, resi } : { resi };
             this.viewer.addStyle(sel, {
@@ -1747,7 +1746,8 @@ export class Viewer3D {
             return;
         }
 
-        const effectiveChain = isSingleMode ? chain : (target ? target.mustangChain : chain);
+        const alignedChain = target ? target.mustangChain : chain;
+        const effectiveChain = isSingleMode ? chain : alignedChain;
         const selection = effectiveChain ? { chain: effectiveChain, resi: effectiveResi } : { resi: effectiveResi };
         this.viewer.addStyle(selection, {
             stick: { color: HIGHLIGHT_COLOR, radius: 0.45 },

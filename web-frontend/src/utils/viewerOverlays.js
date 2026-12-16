@@ -71,6 +71,43 @@ export function renderColorLegendBar(container, schemeKey, atomCount = 0, residu
     container.appendChild(row);
 }
 
+function _formatAtomMetric(bVal, isPlddt) {
+    if (!bVal) return null;
+    return isPlddt ? `pLDDT ${bVal}` : `B-factor ${bVal}`;
+}
+
+function _resolveVerdictColor(severity) {
+    if (severity === 'broken') return 'text-error';
+    if (severity === 'wobbly') return 'text-warning';
+    return 'text-success';
+}
+
+function _resolveModeText(result, activeMode) {
+    if (activeMode === 'explorer') return result.explorerText;
+    if (activeMode === 'researcher') return result.researcherText;
+    return result.studentText;
+}
+
+async function _enrichClinvarLine(clinvarLine, { pdbId, atom, mutant, onFetchClinvar }) {
+    if (!clinvarLine) return;
+    clinvarLine.textContent = 'Checking human ClinVar medical records…';
+    try {
+        const clinical = await onFetchClinvar(pdbId, atom.chain, atom.resi, mutant);
+        const sig = clinical?.clinvar?.clinical_significance;
+        const gene = clinical?.gene || '';
+        if (sig) {
+            clinvarLine.textContent = `ClinVar (${gene || pdbId}): ${sig}`;
+            clinvarLine.className = 'text-[10px] text-accent mt-1 font-mono font-semibold';
+        } else {
+            clinvarLine.textContent = gene
+                ? `Gene ${gene}: No documented human ClinVar disease entry for this exact swap.`
+                : 'Biophysical simulation (no external ClinVar record linked).';
+        }
+    } catch {
+        clinvarLine.textContent = 'Biophysical simulation active.';
+    }
+}
+
 /**
  * Renders the floating Residue Inspector + "Break a Protein" Mutation Playground
  * when an atom is clicked in Inspect mode.
@@ -84,9 +121,10 @@ export function renderResidueInspectorCard(container, { atom, pdbId, isPlddt, on
         : `${atom.resn || 'HET'} #${atom.resi ?? '?'}`;
     const chainText = atom.chain ? `Chain ${atom.chain}` : 'Model';
     const bVal = typeof atom.b === 'number' ? atom.b.toFixed(1) : null;
-    const metricText = bVal
-        ? (isPlddt ? `pLDDT ${bVal}` : `B-factor ${bVal}`)
-        : null;
+    const metricText = _formatAtomMetric(bVal, isPlddt);
+    const atomSubtitle = aa
+        ? aa.kidRole
+        : `Atom ${atom.atom || atom.elem || ''} at (${atom.x?.toFixed?.(1) ?? 0}, ${atom.y?.toFixed?.(1) ?? 0}, ${atom.z?.toFixed?.(1) ?? 0})`;
 
     container.classList.remove('hidden');
     container.innerHTML = `
@@ -98,7 +136,7 @@ export function renderResidueInspectorCard(container, { atom, pdbId, isPlddt, on
                     ${aa ? `<span class="px-1.5 py-0.5 rounded bg-accent-muted text-accent font-mono text-[10px]">${escapeHtml(aa.group)}</span>` : ''}
                     ${metricText ? `<span class="px-1.5 py-0.5 rounded bg-surface-raised border border-border-subtle font-mono text-[10px] text-muted">${escapeHtml(metricText)}</span>` : ''}
                 </div>
-                <span class="font-body-sm text-[11px] text-secondary">${escapeHtml(aa ? aa.kidRole : `Atom ${atom.atom || atom.elem || ''} at (${atom.x?.toFixed?.(1) ?? 0}, ${atom.y?.toFixed?.(1) ?? 0}, ${atom.z?.toFixed?.(1) ?? 0})`)}</span>
+                <span class="font-body-sm text-[11px] text-secondary">${escapeHtml(atomSubtitle)}</span>
             </div>
             <button type="button" id="inspect-card-close-btn" class="text-secondary hover:text-primary shrink-0" aria-label="Close inspector">
                 <span class="material-symbols-outlined text-[16px]">close</span>
@@ -126,29 +164,18 @@ export function renderResidueInspectorCard(container, { atom, pdbId, isPlddt, on
     container.querySelector('#inspect-card-close-btn')?.addEventListener('click', () => {
         container.classList.add('hidden');
         container.innerHTML = '';
-        if (onClose) onClose();
+        onClose?.();
     });
 
     container.querySelectorAll('.inspect-swap-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
+        btn.addEventListener('click', () => {
             const mutant = btn.dataset.swap;
             const verdictEl = container.querySelector('#inspect-swap-verdict');
-            if (!verdictEl) return;
+            const result = verdictEl ? evaluateResidueSwap(atom.resn, mutant) : null;
+            if (!result || !verdictEl) return;
 
-            const result = evaluateResidueSwap(atom.resn, mutant);
-            if (!result) return;
-
-            const activeMode = getExperienceMode();
-            const colorClass = result.severity === 'broken'
-                ? 'text-error'
-                : result.severity === 'wobbly'
-                    ? 'text-warning'
-                    : 'text-success';
-            const bodyText = activeMode === 'explorer'
-                ? result.explorerText
-                : activeMode === 'researcher'
-                    ? result.researcherText
-                    : result.studentText;
+            const colorClass = _resolveVerdictColor(result.severity);
+            const bodyText = _resolveModeText(result, getExperienceMode());
 
             verdictEl.classList.remove('hidden');
             verdictEl.innerHTML = `
@@ -158,26 +185,12 @@ export function renderResidueInspectorCard(container, { atom, pdbId, isPlddt, on
             `;
 
             if (!result.sameResidue && pdbId && atom.chain && typeof atom.resi === 'number' && onFetchClinvar) {
-                const clinvarLine = verdictEl.querySelector('#inspect-clinvar-line');
-                if (clinvarLine) clinvarLine.textContent = 'Checking human ClinVar medical records…';
-                try {
-                    const clinical = await onFetchClinvar(pdbId, atom.chain, atom.resi, mutant);
-                    if (!clinvarLine) return;
-                    const sig = clinical?.clinvar?.clinical_significance;
-                    const gene = clinical?.gene || '';
-                    if (sig) {
-                        clinvarLine.textContent = `ClinVar (${gene || pdbId}): ${sig}`;
-                        clinvarLine.className = 'text-[10px] text-accent mt-1 font-mono font-semibold';
-                    } else {
-                        clinvarLine.textContent = gene
-                            ? `Gene ${gene}: No documented human ClinVar disease entry for this exact swap.`
-                            : 'Biophysical simulation (no external ClinVar record linked).';
-                    }
-                } catch {
-                    if (clinvarLine) {
-                        clinvarLine.textContent = 'Biophysical simulation active.';
-                    }
-                }
+                void _enrichClinvarLine(verdictEl.querySelector('#inspect-clinvar-line'), {
+                    pdbId,
+                    atom,
+                    mutant,
+                    onFetchClinvar,
+                });
             }
         });
     });

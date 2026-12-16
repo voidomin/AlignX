@@ -182,7 +182,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
             onCaptureHiDpiPng();
         });
         overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
-            navigator.clipboard?.writeText(methodsText);
+            void navigator.clipboard?.writeText(methodsText);
             e.currentTarget.textContent = 'Copied!';
         });
         overlay.addEventListener('click', (e) => {
@@ -347,7 +347,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
     overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
     overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
     overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
-        navigator.clipboard?.writeText(buildMethodsParagraph(selectedPDBs, true));
+        void navigator.clipboard?.writeText(buildMethodsParagraph(selectedPDBs, true));
         e.currentTarget.textContent = 'Copied!';
     });
     overlay.addEventListener('click', (e) => {

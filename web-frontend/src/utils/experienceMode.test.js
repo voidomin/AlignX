@@ -52,6 +52,18 @@ describe('experienceMode & storyTours', () => {
         const identical = evaluateResidueSwap('ALA', 'A');
         expect(identical.sameResidue).toBe(true);
         expect(identical.severity).toBe('happy');
+
+        const prolineKink = evaluateResidueSwap('ALA', 'P');
+        expect(prolineKink.reasons.join(' ')).toContain('Proline');
+
+        const chargeFlip = evaluateResidueSwap('ASP', 'R');
+        expect(chargeFlip.severity).toBe('broken');
+        expect(chargeFlip.explorerText).toContain('magnet');
+
+        const wobbly = evaluateResidueSwap('VAL', 'I');
+        expect(wobbly.severity).toBe('happy');
+        expect(evaluateResidueSwap('SER', 'D').severity).toBe('wobbly');
+        expect(evaluateResidueSwap('INVALID', 'A')).toBeNull();
     });
 
     it('defines 4 multi-chapter 3D story tours with valid PDB IDs and camera actions', () => {

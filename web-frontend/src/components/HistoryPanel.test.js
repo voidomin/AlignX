@@ -453,4 +453,33 @@ describe('HistoryPanel', () => {
                 .toContain('Failed to load run trend.');
         });
     });
+
+    describe('search filter and empty workspace CTA', () => {
+        it('filters runs by query and shows no-match empty state when none match', async () => {
+            fetchHistory.mockResolvedValue({
+                runs: [
+                    { ...makeRun('run_alpha'), pdb_ids: ['1EMA'] },
+                    { ...makeRun('run_beta'), pdb_ids: ['4HHB'] },
+                ],
+                total: 2,
+            });
+            const onGoToWorkspace = vi.fn();
+            const panel = new HistoryPanel({ onReloadRun: vi.fn(), onGoToWorkspace });
+            panel.render();
+            await Promise.resolve();
+            await Promise.resolve();
+
+            const search = panel.element.querySelector('#history-search-input');
+            search.value = '1EMA';
+            search.dispatchEvent(new Event('input'));
+            expect(panel.element.querySelector('#history-runs-list').textContent).toContain('1EMA');
+            expect(panel.element.querySelector('#history-runs-list').textContent).not.toContain('4HHB');
+
+            search.value = 'ZZZZ';
+            search.dispatchEvent(new Event('input'));
+            expect(panel.element.querySelector('#history-runs-list').textContent).toContain('No past runs match');
+            panel.element.querySelector('#history-goto-workspace-btn').click();
+            expect(onGoToWorkspace).toHaveBeenCalledTimes(1);
+        });
+    });
 });

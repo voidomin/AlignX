@@ -1373,5 +1373,49 @@ describe('WorkspaceTab', () => {
             previewBtn.click();
             expect(onPreviewIn3D).toHaveBeenCalledWith('4HHB', 'A');
         });
+
+        it('shows inline validation, empty/error search feedback, and large-complex badge', async () => {
+            const onSearchByText = vi.fn()
+                .mockResolvedValueOnce({ results: [] })
+                .mockRejectedValueOnce(new Error('Search offline'));
+            const tab = makeTab({ onSearchByText });
+            tab.render();
+
+            const input = tab.element.querySelector('#workspace-add-pdb-input');
+            const addBtn = tab.element.querySelector('#workspace-add-pdb-btn');
+            addBtn.click();
+            expect(tab.element.querySelector('#workspace-input-feedback').textContent).toContain('Type a protein name');
+
+            input.value = 'x';
+            addBtn.click();
+            expect(tab.element.querySelector('#workspace-input-feedback').textContent).toContain('valid PDB ID');
+
+            input.value = 'unmatched';
+            addBtn.click();
+            await flushAsync();
+            expect(tab.element.querySelector('#workspace-text-search-results').textContent).toContain('No proteins found');
+
+            input.value = 'broken';
+            addBtn.click();
+            await flushAsync();
+            expect(tab.element.querySelector('#workspace-text-search-results').textContent).toContain('Search offline');
+
+            const largeTab = makeTab({
+                selectedPDBs: ['7JTL'],
+                pdbMetadata: {
+                    '7JTL': {
+                        source: 'pdb',
+                        format: 'cif',
+                        total_atoms: 32000,
+                        file_size_mb: 6.4,
+                        is_large_structure: true,
+                        chains: [{ id: 'A', residue_count: 1200, gaps: [] }],
+                    },
+                },
+            });
+            largeTab.render();
+            expect(largeTab.element.textContent).toContain('Large complex');
+            expect(largeTab.element.textContent).toContain('mmCIF');
+        });
     });
 });

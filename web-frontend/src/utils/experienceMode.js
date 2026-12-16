@@ -126,39 +126,9 @@ export function lookupAminoAcid(code) {
     return null;
 }
 
-/**
- * Evaluates a proposed amino-acid swap at a clicked residue using real
- * biophysical property deltas (side-chain volume Å³, charge reversal,
- * Kyte-Doolittle hydropathy shift, and Proline/Glycine backbone disruption),
- * returning tailored explanations for Explorer, Student, and Researcher modes.
- */
-export function evaluateResidueSwap(wildtypeCode, mutantLetter) {
-    const wt = lookupAminoAcid(wildtypeCode);
-    const mut = lookupAminoAcid(mutantLetter);
-    if (!wt || !mut) {
-        return null;
-    }
-
-    if (wt.letter === mut.letter) {
-        return {
-            sameResidue: true,
-            severity: 'happy',
-            badge: 'Unchanged (Wild-Type)',
-            volumeDelta: 0,
-            hydropathyDelta: 0,
-            chargeDelta: 0,
-            explorerText: `That spot is already a ${wt.name} (${wt.kidRole.toLowerCase()}) — the protein stays completely happy!`,
-            studentText: `Silent / identical residue (${wt.name} ${wt.letter} → ${mut.letter}): zero steric or electrostatic change.`,
-            researcherText: `${wt.three} (${wt.letter}) unchanged: ΔV = 0.0 Å³, ΔHydropathy = 0.0, Δq = 0.`,
-        };
-    }
-
-    const volumeDelta = Number((mut.volume - wt.volume).toFixed(1));
-    const hydropathyDelta = Number((mut.hydropathy - wt.hydropathy).toFixed(1));
-    const chargeDelta = Number((mut.charge - wt.charge).toFixed(1));
+function _scoreResidueSwap(wt, mut, volumeDelta, hydropathyDelta, chargeDelta) {
     const chargeReversal = wt.charge * mut.charge < 0;
     const prolineKink = mut.letter === 'P' && wt.letter !== 'P';
-
     let riskScore = 0;
     const reasons = [];
 
@@ -191,6 +161,65 @@ export function evaluateResidueSwap(wildtypeCode, mutantLetter) {
         reasons.push('Proline backbone ring kinks alpha-helices');
     }
 
+    return { riskScore, reasons, chargeReversal, prolineKink };
+}
+
+function _buildExplorerBrokenDetail({ prolineKink, chargeReversal, hydropathyDelta }) {
+    if (prolineKink) return 'It bends the beam at a stiff angle!';
+    if (chargeReversal) return 'It flips the magnet backwards!';
+    if (Math.abs(hydropathyDelta) >= 4.5) return 'It turns a water-loving spot greasy and sticky (like in Sickle Cell)!';
+    return 'The new brick is way too different in size!';
+}
+
+function _buildExplorerSwapMessage(wt, mut, severity, flags) {
+    if (severity === 'broken') {
+        const detail = _buildExplorerBrokenDetail(flags);
+        return `Whoa! Swapping ${wt.name} (${wt.kidRole.toLowerCase()}) for ${mut.name} (${mut.kidRole.toLowerCase()}) jams the puzzle! ${detail}`;
+    }
+    if (severity === 'wobbly') {
+        return `Careful! Swapping ${wt.name} for ${mut.name} makes this spot wiggle differently because the brick changed size or stickiness, though the protein might still hold together.`;
+    }
+    return `Nice swap! ${mut.name} is pretty similar to ${wt.name}, so the protein machine should keep working smoothly.`;
+}
+
+function _signedDelta(value) {
+    return value > 0 ? `+${value}` : `${value}`;
+}
+
+/**
+ * Evaluates a proposed amino-acid swap at a clicked residue using real
+ * biophysical property deltas (side-chain volume Å³, charge reversal,
+ * Kyte-Doolittle hydropathy shift, and Proline/Glycine backbone disruption),
+ * returning tailored explanations for Explorer, Student, and Researcher modes.
+ */
+export function evaluateResidueSwap(wildtypeCode, mutantLetter) {
+    const wt = lookupAminoAcid(wildtypeCode);
+    const mut = lookupAminoAcid(mutantLetter);
+    if (!wt || !mut) {
+        return null;
+    }
+
+    if (wt.letter === mut.letter) {
+        return {
+            sameResidue: true,
+            severity: 'happy',
+            badge: 'Unchanged (Wild-Type)',
+            volumeDelta: 0,
+            hydropathyDelta: 0,
+            chargeDelta: 0,
+            explorerText: `That spot is already a ${wt.name} (${wt.kidRole.toLowerCase()}) — the protein stays completely happy!`,
+            studentText: `Silent / identical residue (${wt.name} ${wt.letter} → ${mut.letter}): zero steric or electrostatic change.`,
+            researcherText: `${wt.three} (${wt.letter}) unchanged: ΔV = 0.0 Å³, ΔHydropathy = 0.0, Δq = 0.`,
+        };
+    }
+
+    const volumeDelta = Number((mut.volume - wt.volume).toFixed(1));
+    const hydropathyDelta = Number((mut.hydropathy - wt.hydropathy).toFixed(1));
+    const chargeDelta = Number((mut.charge - wt.charge).toFixed(1));
+    const { riskScore, reasons, chargeReversal, prolineKink } = _scoreResidueSwap(
+        wt, mut, volumeDelta, hydropathyDelta, chargeDelta
+    );
+
     let severity = 'happy';
     let badge = 'Likely Tolerated ("Still Happy")';
     if (riskScore >= 3) {
@@ -201,18 +230,14 @@ export function evaluateResidueSwap(wildtypeCode, mutantLetter) {
         badge = 'Moderate Shift ("A Bit Wobbly")';
     }
 
-    let explorerText;
-    if (severity === 'broken') {
-        explorerText = `Whoa! Swapping ${wt.name} (${wt.kidRole.toLowerCase()}) for ${mut.name} (${mut.kidRole.toLowerCase()}) jams the puzzle! ${prolineKink ? 'It bends the beam at a stiff angle!' : chargeReversal ? 'It flips the magnet backwards!' : Math.abs(hydropathyDelta) >= 4.5 ? 'It turns a water-loving spot greasy and sticky (like in Sickle Cell)!' : 'The new brick is way too different in size!'}`;
-    } else if (severity === 'wobbly') {
-        explorerText = `Careful! Swapping ${wt.name} for ${mut.name} makes this spot wiggle differently because the brick changed size or stickiness, though the protein might still hold together.`;
-    } else {
-        explorerText = `Nice swap! ${mut.name} is pretty similar to ${wt.name}, so the protein machine should keep working smoothly.`;
-    }
-
+    const explorerText = _buildExplorerSwapMessage(wt, mut, severity, {
+        prolineKink,
+        chargeReversal,
+        hydropathyDelta,
+    });
     const reasonSummary = reasons.length > 0 ? reasons.join(', ') : 'conservative physicochemical substitution';
-    const studentText = `${wt.name} (${wt.letter}) → ${mut.name} (${mut.letter}): ${reasonSummary}. Side-chain volume shifts by ${volumeDelta > 0 ? '+' : ''}${volumeDelta} Å³ and hydropathy by ${hydropathyDelta > 0 ? '+' : ''}${hydropathyDelta}.`;
-    const researcherText = `${wt.three}→${mut.three}: ΔV = ${volumeDelta > 0 ? '+' : ''}${volumeDelta} Å³, ΔKD = ${hydropathyDelta > 0 ? '+' : ''}${hydropathyDelta}, Δq = ${chargeDelta > 0 ? '+' : ''}${chargeDelta} (${reasonSummary}).`;
+    const studentText = `${wt.name} (${wt.letter}) → ${mut.name} (${mut.letter}): ${reasonSummary}. Side-chain volume shifts by ${_signedDelta(volumeDelta)} Å³ and hydropathy by ${_signedDelta(hydropathyDelta)}.`;
+    const researcherText = `${wt.three}→${mut.three}: ΔV = ${_signedDelta(volumeDelta)} Å³, ΔKD = ${_signedDelta(hydropathyDelta)}, Δq = ${_signedDelta(chargeDelta)} (${reasonSummary}).`;
 
     return {
         sameResidue: false,

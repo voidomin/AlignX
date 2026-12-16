@@ -463,15 +463,20 @@ def get_rcsb_suggestions(q: Annotated[str, Query(..., min_length=1)]):
         return {"query": q, "suggestions": [], "error": str(e)}
 
 
+_METHOD_XRAY = "X-RAY DIFFRACTION"
+_CAT_SUPERPOWERS = "Nature's Superpowers"
+_CAT_HUMAN_BODY = "Human Body"
+_ORG_HUMAN = "Homo sapiens (Human)"
+
 _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
     {
         "pdb_id": "1EMA",
         "title": "Green Fluorescent Protein (GFP)",
         "simple_summary": "The glowing lantern inside crystal jellyfish that revolutionized cell biology.",
         "organism": "Aequorea victoria (Crystal Jellyfish)",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "1.90 Å",
-        "category": "Nature's Superpowers",
+        "category": _CAT_SUPERPOWERS,
         "keywords": [
             "jellyfish",
             "glowing",
@@ -487,10 +492,10 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "pdb_id": "4HHB",
         "title": "Human Deoxyhemoglobin",
         "simple_summary": "The oxygen delivery truck in red blood cells carrying air from lungs to muscles.",
-        "organism": "Homo sapiens (Human)",
-        "method": "X-RAY DIFFRACTION",
+        "organism": _ORG_HUMAN,
+        "method": _METHOD_XRAY,
         "resolution": "1.74 Å",
-        "category": "Human Body",
+        "category": _CAT_HUMAN_BODY,
         "keywords": [
             "hemoglobin",
             "blood",
@@ -505,8 +510,8 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "pdb_id": "2HBS",
         "title": "Sickle-Cell Deoxyhemoglobin S",
         "simple_summary": "A single swapped amino acid makes hemoglobin stick together into rigid fibers.",
-        "organism": "Homo sapiens (Human)",
-        "method": "X-RAY DIFFRACTION",
+        "organism": _ORG_HUMAN,
+        "method": _METHOD_XRAY,
         "resolution": "2.05 Å",
         "category": "Medicine & Genetics",
         "keywords": [
@@ -524,9 +529,9 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Hormone Insulin Hexamer",
         "simple_summary": "The tiny messenger key that tells your cells to absorb sugar after a meal.",
         "organism": "Sus scrofa / Human homolog",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "1.50 Å",
-        "category": "Human Body",
+        "category": _CAT_HUMAN_BODY,
         "keywords": ["insulin", "diabetes", "sugar", "glucose", "hormone", "pancreas"],
     },
     {
@@ -534,7 +539,7 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "cAMP-Dependent Protein Kinase with ATP",
         "simple_summary": "A molecular master-switch powered by cellular battery fuel (ATP).",
         "organism": "Mus musculus",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "2.20 Å",
         "category": "Drug Discovery",
         "keywords": ["kinase", "atp", "energy", "cancer", "switch", "drug", "medicine"],
@@ -544,7 +549,7 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Hen Egg-White Lysozyme",
         "simple_summary": "Nature's built-in antibiotic scissors found in human tears, saliva, and egg whites.",
         "organism": "Gallus gallus",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "2.00 Å",
         "category": "Immune Defense",
         "keywords": [
@@ -579,8 +584,8 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "pdb_id": "3RFM",
         "title": "Adenosine A2A Receptor Bound to Caffeine",
         "simple_summary": "The brain receptor where caffeine parks to block sleepiness signals.",
-        "organism": "Homo sapiens (Human)",
-        "method": "X-RAY DIFFRACTION",
+        "organism": _ORG_HUMAN,
+        "method": _METHOD_XRAY,
         "resolution": "3.60 Å",
         "category": "Everyday Chemistry",
         "keywords": [
@@ -598,9 +603,9 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Spider Dragline Silk N-Terminal Domain",
         "simple_summary": "A smart pH-triggered clamp that spins liquid protein into thread stronger than steel.",
         "organism": "Euprosthenops australis (Nursery Web Spider)",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "1.70 Å",
-        "category": "Nature's Superpowers",
+        "category": _CAT_SUPERPOWERS,
         "keywords": [
             "spider",
             "silk",
@@ -616,7 +621,7 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "CRISPR-Cas9 Gene-Editing Complex",
         "simple_summary": "Programmable molecular scissors guided by RNA to find and cut exact DNA letters.",
         "organism": "Streptococcus pyogenes",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "2.50 Å",
         "category": "Biotech & Genetics",
         "keywords": [
@@ -636,7 +641,7 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "organism": "Bungarus multicinctus (Many-Banded Krait)",
         "method": "NMR",
         "resolution": "NMR Ensemble",
-        "category": "Nature's Superpowers",
+        "category": _CAT_SUPERPOWERS,
         "keywords": [
             "venom",
             "snake",
@@ -652,9 +657,9 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Firefly Luciferase",
         "simple_summary": "The chemical flashlight enzyme that makes fireflies glow on summer nights.",
         "organism": "Photinus pyralis (Common Eastern Firefly)",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "2.00 Å",
-        "category": "Nature's Superpowers",
+        "category": _CAT_SUPERPOWERS,
         "keywords": [
             "firefly",
             "luciferase",
@@ -669,9 +674,9 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Collagen Triple Helix",
         "simple_summary": "The braided molecular rope that gives human skin, bones, and tendons their strength.",
         "organism": "Synthetic / Human Collagen Motif",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "1.90 Å",
-        "category": "Human Body",
+        "category": _CAT_HUMAN_BODY,
         "keywords": [
             "collagen",
             "skin",
@@ -687,12 +692,24 @@ _CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
         "title": "Intact Immunoglobulin IgG Antibody",
         "simple_summary": "A Y-shaped immune scout that tags invading germs so your body can clear them.",
         "organism": "Mus musculus",
-        "method": "X-RAY DIFFRACTION",
+        "method": _METHOD_XRAY,
         "resolution": "2.80 Å",
         "category": "Viruses & Immunity",
         "keywords": ["antibody", "immune", "igg", "vaccine", "germ", "defense"],
     },
 ]
+
+
+def _score_curated_entry(item: dict[str, Any], needle: str, tokens: list[str]) -> int:
+    score = 20 if needle == item["pdb_id"].lower() else 0
+    if needle in item["title"].lower() or needle in item["simple_summary"].lower():
+        score += 10
+    for kw in item["keywords"]:
+        if needle in kw or kw in needle:
+            score += 8
+        elif any(tok in kw for tok in tokens):
+            score += 4
+    return score
 
 
 def _match_curated_proteins(query: str, limit: int) -> list[dict[str, Any]]:
@@ -702,16 +719,7 @@ def _match_curated_proteins(query: str, limit: int) -> list[dict[str, Any]]:
     tokens = [t for t in re.split(r"\s+", needle) if len(t) >= 2]
     scored: list[tuple[int, dict[str, Any]]] = []
     for item in _CURATED_PROTEIN_CATALOG:
-        score = 0
-        if needle == item["pdb_id"].lower():
-            score += 20
-        if needle in item["title"].lower() or needle in item["simple_summary"].lower():
-            score += 10
-        for kw in item["keywords"]:
-            if needle in kw or kw in needle:
-                score += 8
-            elif any(tok in kw for tok in tokens):
-                score += 4
+        score = _score_curated_entry(item, needle, tokens)
         if score > 0:
             entry = {k: v for k, v in item.items() if k != "keywords"}
             entry["curated"] = True

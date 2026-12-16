@@ -638,6 +638,35 @@ export class WorkspaceTab {
         }
     }
 
+    _renderStoryToursSection(container) {
+        const storyToursContainer = container.querySelector('#workspace-story-tours');
+        if (!storyToursContainer) return;
+        STORY_TOURS.forEach(tour => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = "story-tour-btn group text-left p-3.5 rounded-lg bg-surface border border-border-subtle hover:border-accent hover:bg-surface-raised transition-all duration-150 flex flex-col gap-1 shadow-sm";
+            btn.innerHTML = `
+                <div class="flex items-center justify-between w-full">
+                    <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
+                        <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(tour.icon)}</span>
+                        ${escapeHtml(tour.title)}
+                    </span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent">${escapeHtml(tour.tag)}</span>
+                </div>
+                <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(tour.summary)}</span>
+                <span class="font-mono text-[10px] text-muted mt-0.5">PDB ${escapeHtml(tour.pdbId)} &middot; ${tour.chapters.length} Guided Chapters</span>
+            `;
+            btn.addEventListener('click', () => {
+                if (this.onStartStoryTour) {
+                    this.onStartStoryTour(tour);
+                } else {
+                    this.onAddPDB?.(tour.pdbId);
+                }
+            });
+            storyToursContainer.appendChild(btn);
+        });
+    }
+
     refreshPDBList() {
         if (!this.element) return;
 
@@ -688,33 +717,7 @@ export class WorkspaceTab {
                     <div id="workspace-quick-start" class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left"></div>
                 </div>
             `;
-            const storyToursContainer = container.querySelector('#workspace-story-tours');
-            if (storyToursContainer) {
-                STORY_TOURS.forEach(tour => {
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = "story-tour-btn group text-left p-3.5 rounded-lg bg-surface border border-border-subtle hover:border-accent hover:bg-surface-raised transition-all duration-150 flex flex-col gap-1 shadow-sm";
-                    btn.innerHTML = `
-                        <div class="flex items-center justify-between w-full">
-                            <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
-                                <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(tour.icon)}</span>
-                                ${escapeHtml(tour.title)}
-                            </span>
-                            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent">${escapeHtml(tour.tag)}</span>
-                        </div>
-                        <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(tour.summary)}</span>
-                        <span class="font-mono text-[10px] text-muted mt-0.5">PDB ${escapeHtml(tour.pdbId)} &middot; ${tour.chapters.length} Guided Chapters</span>
-                    `;
-                    btn.addEventListener('click', () => {
-                        if (this.onStartStoryTour) {
-                            this.onStartStoryTour(tour);
-                        } else if (this.onAddPDB) {
-                            this.onAddPDB(tour.pdbId);
-                        }
-                    });
-                    storyToursContainer.appendChild(btn);
-                });
-            }
+            this._renderStoryToursSection(container);
             if (!this.isSharedView && !getOnboardingDismissed()) {
                 const hint = document.createElement('div');
                 hint.id = 'workspace-onboarding-hint';
@@ -854,60 +857,63 @@ export class WorkspaceTab {
         return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="pdb-citation-link font-body-sm text-[11px] text-accent hover:underline pl-0.5" title="${escapeHtml(citation.title || '')}">View publication (${label})</a>`;
     }
 
-    _renderPDBCard(pid, container) {
-        const meta = this.pdbMetadata[pid];
-        const div = document.createElement('div');
-        div.className = "flex flex-col gap-1.5 p-3 rounded-md bg-surface-raised border border-border-subtle";
-
-        const chainsOptionsHTML = this._chainsOptionsHTML(pid, meta);
-
-        const sourceLabel = SOURCE_LABELS[meta?.source] || 'PDB';
-        const metaParts = meta
-            ? [meta.method, meta.resolution, meta.organism].filter(v => v && v !== 'N/A')
-            : [];
-        if (meta?.source === 'upload' && meta.original_filename) {
-            metaParts.push(escapeHtml(meta.original_filename));
+    _collectMetaParts(meta) {
+        if (!meta) return [];
+        const parts = [meta.method, meta.resolution, meta.organism].filter(v => v && v !== 'N/A');
+        if (meta.source === 'upload' && meta.original_filename) {
+            parts.push(escapeHtml(meta.original_filename));
         }
-        if (meta?.total_atoms) {
-            metaParts.push(`${Number(meta.total_atoms).toLocaleString('en-US')} atoms`);
+        if (meta.total_atoms) {
+            parts.push(`${Number(meta.total_atoms).toLocaleString('en-US')} atoms`);
         }
-        if (meta?.format === 'cif' && meta?.source === 'pdb') {
-            metaParts.push('mmCIF');
+        if (meta.format === 'cif' && meta.source === 'pdb') {
+            parts.push('mmCIF');
         }
+        return parts;
+    }
 
-        // NMR ensembles only ever have model 1 analyzed (Mustang/RMSD/
-        // ligand analysis all need one consistent conformer, not a
-        // silently-arbitrary mix of several) - surfacing that plainly
-        // beats leaving it invisible, which is what happened before.
+    _buildTechnicalDetailsHTML(pid, meta) {
         const gapChains = (meta?.chains || []).filter(c => c.gaps?.length > 0);
         const gapCount = gapChains.reduce((sum, c) => sum + c.gaps.length, 0);
         const gapTooltip = gapChains
             .flatMap(c => c.gaps.map(g => `Chain ${c.id}: residues ${g.after + 1}-${g.before - 1} missing`))
             .join('; ');
         const gapLabel = gapCount === 1 ? 'region' : 'regions';
+        const largeLabel = meta?.file_size_mb ? `${meta.file_size_mb.toFixed(1)} MB` : '25k+ atoms';
 
-        const citationLinkHTML = this._citationLinkHTML(meta);
-        const technicalBadges = [
-            meta?.is_large_structure ? `<span class="pdb-large-badge font-body-sm text-[11px] text-warning" title="Large macromolecular assembly - 3D viewer automatically uses fast trace/VDW surface optimizations.">Large complex (${meta.file_size_mb ? meta.file_size_mb.toFixed(1) + ' MB' : '25k+ atoms'})</span>` : '',
+        const badges = [
+            meta?.is_large_structure ? `<span class="pdb-large-badge font-body-sm text-[11px] text-warning" title="Large macromolecular assembly - 3D viewer automatically uses fast trace/VDW surface optimizations.">Large complex (${largeLabel})</span>` : '',
             meta?.is_nmr ? `<span class="pdb-nmr-badge font-body-sm text-[11px] text-tertiary" title="Showing model 1 of ${meta.num_models} - other conformers in this NMR ensemble aren't analyzed.">NMR · ${meta.num_models} models (model 1 shown)</span>` : '',
             gapCount > 0 ? `<span class="pdb-gaps-badge font-body-sm text-[11px] text-tertiary" title="${escapeHtml(gapTooltip)}">${gapCount} disordered ${gapLabel}</span>` : '',
             meta?.source === 'pdb' ? `<span id="validation-badge-${pid}" class="pdb-validation-badge font-body-sm text-[11px] text-tertiary" title="From wwPDB's own validation pipeline. Archive percentile is how this structure's clashscore/Ramachandran-outlier rate compares to every other validated entry in the archive - higher is better.">${this._validationBadgeContent(pid)}</span>` : '',
             meta?.source === 'pdb' ? `<span id="cath-badge-${pid}" class="pdb-cath-badge font-body-sm text-[11px] text-tertiary">${this._cathBadgeContent(pid)}</span>` : '',
             meta?.source === 'pdb' ? `<span id="assembly-badge-${pid}" class="pdb-assembly-badge font-body-sm text-[11px] text-tertiary">${this._assemblyBadgeContent(pid)}</span>` : '',
-            citationLinkHTML,
+            this._citationLinkHTML(meta),
         ].filter(Boolean);
 
-        const technicalDetailsHTML = technicalBadges.length > 0 ? `
+        if (badges.length === 0) return '';
+        return `
             <details class="pdb-technical-details group mt-1 pt-1.5 border-t border-border-subtle">
                 <summary class="flex items-center gap-1 cursor-pointer select-none font-label-sm text-[11px] text-secondary hover:text-primary list-none [&::-webkit-details-marker]:hidden">
                     <span class="material-symbols-outlined text-[14px] transition-transform group-open:rotate-90">chevron_right</span>
                     <span>Technical details &amp; validation</span>
                 </summary>
                 <div class="flex flex-col gap-1 pt-1.5 pl-4">
-                    ${technicalBadges.join('')}
+                    ${badges.join('')}
                 </div>
             </details>
-        ` : '';
+        `;
+    }
+
+    _renderPDBCard(pid, container) {
+        const meta = this.pdbMetadata[pid];
+        const div = document.createElement('div');
+        div.className = "flex flex-col gap-1.5 p-3 rounded-md bg-surface-raised border border-border-subtle";
+
+        const chainsOptionsHTML = this._chainsOptionsHTML(pid, meta);
+        const sourceLabel = SOURCE_LABELS[meta?.source] || 'PDB';
+        const metaParts = this._collectMetaParts(meta);
+        const technicalDetailsHTML = this._buildTechnicalDetailsHTML(pid, meta);
 
         div.innerHTML = `
             <div class="flex items-center justify-between gap-2">

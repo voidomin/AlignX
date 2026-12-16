@@ -4704,3 +4704,49 @@ def test_search_text_merges_live_rcsb_results_with_curated():
     ids = [r["pdb_id"] for r in response.json()["results"]]
     assert "7KRR" in ids
     assert "6LU7" in ids
+
+
+def test_search_text_live_rcsb_fulltext_and_token_scoring():
+    rcsb_post_resp = MagicMock()
+    rcsb_post_resp.status_code = 200
+    rcsb_post_resp.json.return_value = {
+        "result_set": [{"identifier": "6LU7"}, {"identifier": "BADID12"}]
+    }
+    with patch(
+        "httpx.AsyncClient.post", new=AsyncMock(return_value=rcsb_post_resp)
+    ), patch(
+        "src.backend.pdb_manager.PDBManager._fetch_rcsb_metadata",
+        new=AsyncMock(
+            return_value={
+                "6LU7": {
+                    "title": "SARS-CoV-2 Mpro",
+                    "organism": "SARS-CoV-2",
+                    "method": "X-RAY DIFFRACTION",
+                    "resolution": "2.16 Å",
+                }
+            }
+        ),
+    ):
+        response = client.get("/api/search-text?q=protease%20crystal&limit=4")
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert any(r["pdb_id"] == "6LU7" and r["curated"] is False for r in results)
+
+
+def test_search_text_handles_rcsb_error_gracefully():
+    with patch("httpx.AsyncClient.post", side_effect=RuntimeError("network down")):
+        response = client.get("/api/search-text?q=obscureproteinquery")
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_structure_file_ensure_downloaded_returns_404_when_download_fails():
+    with patch("src.backend.api._find_structure_pdb_path", return_value=None), patch(
+        "src.backend.pdb_manager.PDBManager.download_pdb",
+        new=AsyncMock(return_value=(False, "404", None)),
+    ):
+        response = client.get("/api/structure-file?pdb_id=9ZZZ&ensure_downloaded=true")
+
+    assert response.status_code == 404

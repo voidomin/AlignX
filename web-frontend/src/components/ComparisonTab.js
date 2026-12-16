@@ -39,7 +39,7 @@ export class ComparisonTab {
         `;
         this.element = div;
         this.element.addEventListener('click', (e) => {
-            if (e.target && e.target.closest('#comparison-goto-workspace-btn')) {
+            if (e.target?.closest('#comparison-goto-workspace-btn')) {
                 this.onGoToWorkspace();
             }
         });

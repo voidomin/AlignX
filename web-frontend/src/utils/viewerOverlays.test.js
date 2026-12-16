@@ -42,6 +42,17 @@ describe('viewerOverlays', () => {
 
         expect(onFetchClinvar).toHaveBeenCalledWith('4HHB', 'B', 6, 'V');
         expect(div.textContent).toContain('ClinVar (HBB): Pathogenic');
+
+        setExperienceMode('researcher');
+        div.querySelector('[data-swap="W"]').click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(div.textContent).toContain('ΔV');
+
+        const onClose = vi.fn();
+        renderResidueInspectorCard(div, { atom: { resn: 'ATP', resi: 400 }, pdbId: '1ATP', isPlddt: true, onClose });
+        div.querySelector('#inspect-card-close-btn').click();
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     it('steps forward and exits a Guided 3D Story Tour', () => {

@@ -69,7 +69,7 @@ export class HistoryPanel {
             this._applySearchFilter();
         });
         this.element.addEventListener('click', (e) => {
-            if (e.target && e.target.closest('#history-goto-workspace-btn') && this.onGoToWorkspace) {
+            if (e.target?.closest('#history-goto-workspace-btn') && this.onGoToWorkspace) {
                 this.onGoToWorkspace();
             }
         });
