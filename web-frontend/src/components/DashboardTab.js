@@ -1,5 +1,8 @@
 import { fetchStats, fetchHistory, fetchHealth, fetchMemoryStats } from '../api';
 import { QUICK_START_EXAMPLES } from '../quickStartExamples';
+import { STORY_TOURS } from '../storyTours';
+import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
+import { escapeHtml } from '../escapeHtml';
 
 const RECENT_RUNS_LIMIT = 5;
 
@@ -7,8 +10,12 @@ export class DashboardTab {
     constructor(props) {
         this.onReloadRun = props.onReloadRun;
         this.onQuickStart = props.onQuickStart;
+        this.onStartStoryTour = props.onStartStoryTour || null;
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
         this.element = null;
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            this._syncTelemetryDisclosure();
+        });
     }
 
     render() {
@@ -25,28 +32,20 @@ export class DashboardTab {
             </header>
 
             <div class="section-body flex flex-col gap-8">
-                <div id="dashboard-system-diagnostics" class="p-4 rounded-lg bg-surface-raised border border-border-subtle flex flex-col gap-3">
-                    <span class="font-label-sm text-label-sm uppercase tracking-wider text-accent font-semibold flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-[16px]">monitor_heart</span>
-                        System &amp; Engine Telemetry
+                <div class="flex flex-col gap-3">
+                    <span class="font-label-md text-label-md text-accent uppercase tracking-wider flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-[16px]">auto_stories</span>
+                        Interactive 3D Story Tours
                     </span>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-body-sm">
-                        <div class="flex flex-col gap-0.5">
-                            <span class="text-secondary text-[11px] uppercase font-mono">Alignment Engine</span>
-                            <span id="dashboard-engine-status" class="font-mono text-primary font-semibold">Checking...</span>
-                        </div>
-                        <div class="flex flex-col gap-0.5">
-                            <span class="text-secondary text-[11px] uppercase font-mono">Process Memory</span>
-                            <span id="dashboard-memory-status" class="font-mono text-primary font-semibold">-- MB</span>
-                        </div>
-                        <div class="flex flex-col gap-0.5">
-                            <span class="text-secondary text-[11px] uppercase font-mono">Hardware Acceleration</span>
-                            <span id="dashboard-webgl-status" class="font-mono text-success font-semibold">WebGL Active</span>
-                        </div>
-                    </div>
+                    <div id="dashboard-story-tours" class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full"></div>
                 </div>
 
-                <div id="dashboard-stats" class="grid grid-cols-1 sm:grid-cols-3 gap-6">
+                <div class="flex flex-col gap-3 border-t border-border pt-6">
+                    <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Quick start comparisons</span>
+                    <div id="dashboard-quick-start" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <div id="dashboard-stats" class="grid grid-cols-1 sm:grid-cols-3 gap-6 border-t border-border pt-6">
                     <div class="stat-row stat-primary">
                         <span class="stat-key">Total runs</span>
                         <span id="stat-total-runs" class="stat-value">--</span>
@@ -71,16 +70,75 @@ export class DashboardTab {
                     </div>
                 </div>
 
-                <div class="flex flex-col gap-3 border-t border-border pt-6">
-                    <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Quick start</span>
-                    <div id="dashboard-quick-start" class="flex flex-wrap gap-2"></div>
-                </div>
+                <details id="dashboard-telemetry-disclosure" class="group rounded-lg bg-surface-raised border border-border-subtle p-4">
+                    <summary class="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden flex items-center justify-between">
+                        <span class="font-label-sm text-label-sm uppercase tracking-wider text-accent font-semibold flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[16px]">monitor_heart</span>
+                            System &amp; Engine Telemetry
+                        </span>
+                        <span class="material-symbols-outlined text-[16px] text-secondary transition-transform group-open:rotate-180">expand_more</span>
+                    </summary>
+                    <div id="dashboard-system-diagnostics" class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-body-sm pt-3 mt-2 border-t border-border-subtle">
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-secondary text-[11px] uppercase font-mono">Alignment Engine</span>
+                            <span id="dashboard-engine-status" class="font-mono text-primary font-semibold">Checking...</span>
+                        </div>
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-secondary text-[11px] uppercase font-mono">Process Memory</span>
+                            <span id="dashboard-memory-status" class="font-mono text-primary font-semibold">-- MB</span>
+                        </div>
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-secondary text-[11px] uppercase font-mono">Hardware Acceleration</span>
+                            <span id="dashboard-webgl-status" class="font-mono text-success font-semibold">WebGL Active</span>
+                        </div>
+                    </div>
+                </details>
             </div>
         `;
         this.element = div;
+        this.renderStoryTours();
         this.renderQuickStart();
+        this._syncTelemetryDisclosure();
         void this.loadDashboardData();
         return div;
+    }
+
+    _syncTelemetryDisclosure() {
+        const disc = this.element?.querySelector('#dashboard-telemetry-disclosure');
+        if (!disc) return;
+        const mode = getExperienceMode();
+        disc.open = mode === 'researcher';
+        disc.classList.toggle('hidden', mode === 'explorer');
+    }
+
+    renderStoryTours() {
+        const container = this.element?.querySelector('#dashboard-story-tours');
+        if (!container) return;
+        container.innerHTML = '';
+        STORY_TOURS.forEach(tour => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = "story-tour-btn group text-left p-3.5 rounded-lg bg-surface border border-border-subtle hover:border-accent hover:bg-surface-raised transition-all duration-150 flex flex-col gap-1.5 shadow-sm";
+            btn.innerHTML = `
+                <div class="flex items-center justify-between w-full">
+                    <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
+                        <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(tour.icon)}</span>
+                        ${escapeHtml(tour.title)}
+                    </span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent">${escapeHtml(tour.tag)}</span>
+                </div>
+                <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(tour.summary)}</span>
+                <span class="font-mono text-[11px] text-muted mt-0.5">PDB ${escapeHtml(tour.pdbId)} &middot; ${tour.chapters.length} Guided 3D Chapters</span>
+            `;
+            btn.addEventListener('click', () => {
+                if (this.onStartStoryTour) {
+                    this.onStartStoryTour(tour);
+                } else {
+                    this.onQuickStart([tour.pdbId]);
+                }
+            });
+            container.appendChild(btn);
+        });
     }
 
     renderQuickStart() {

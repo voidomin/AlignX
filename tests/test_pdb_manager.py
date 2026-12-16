@@ -1304,3 +1304,69 @@ class TestFetchMetadataCitation:
         result = await manager.fetch_metadata(["4HHB"])
 
         assert result["4HHB"]["citation"] is None
+
+
+class TestLargeStructureAndCifFallback:
+    @pytest.mark.asyncio
+    @patch("src.backend.pdb_manager.httpx.AsyncClient.get")
+    async def test_falls_back_to_mmcif_when_pdb_format_404s(
+        self, mock_get, mock_config, temp_workspace
+    ):
+        not_found = MagicMock()
+        not_found.status_code = 404
+        cif_ok = MagicMock()
+        cif_ok.status_code = 200
+        cif_ok.content = b"data_7JTL\n_entry.id 7JTL\n"
+        mock_get.side_effect = [not_found, cif_ok]
+
+        manager = PDBManager(mock_config)
+        manager.raw_dir = temp_workspace["raw"]
+
+        success, _msg, path = await manager.download_pdb("7JTL")
+
+        assert success is True
+        assert path is not None
+        assert path.name == "7jtl.cif"
+        assert path.read_bytes().startswith(b"data_7JTL")
+
+    @pytest.mark.asyncio
+    @patch("src.backend.pdb_manager.httpx.AsyncClient.get")
+    async def test_enforces_max_file_size_on_remote_download(
+        self, mock_get, mock_config, temp_workspace
+    ):
+        oversized = MagicMock()
+        oversized.status_code = 200
+        oversized.content = b"A" * (2 * 1024 * 1024)
+        mock_get.return_value = oversized
+
+        cfg = {
+            **mock_config,
+            "pdb": {**mock_config.get("pdb", {}), "max_file_size_mb": 1},
+        }
+        manager = PDBManager(cfg)
+        manager.raw_dir = temp_workspace["raw"]
+
+        success, msg, path = await manager.download_pdb("4HHB")
+
+        assert success is False
+        assert "File too large" in msg
+        assert path is None
+
+    def test_analyze_structure_reports_atoms_hetatms_and_large_flag(
+        self, mock_config, temp_workspace
+    ):
+        pdb_file = temp_workspace["raw"] / "sample.pdb"
+        pdb_file.write_text(
+            "ATOM      1  N   ALA A   1      11.104  13.203   7.334  1.00 20.00           N\n"
+            "ATOM      2  CA  ALA A   1      12.104  14.203   8.334  1.00 20.00           C\n"
+            "HETATM    3  C1  ATP A 500      15.000  16.000  17.000  1.00 25.00           C\n"
+            "HETATM    4  O   HOH A 900      20.000  21.000  22.000  1.00 30.00           O\n"
+            "END\n"
+        )
+        manager = PDBManager(mock_config)
+        info = manager.analyze_structure(pdb_file)
+
+        assert info["total_atoms"] == 4
+        assert info["hetatm_count"] == 1
+        assert info["format"] == "pdb"
+        assert info["is_large_structure"] is False

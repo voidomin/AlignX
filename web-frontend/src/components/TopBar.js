@@ -3,6 +3,7 @@ import { wireArrowKeyNavigation } from '../utils/tabKeyboardNav';
 import { showDesktopModal } from './DesktopModal';
 import { showGlossaryModal } from '../utils/rosettaStone';
 import { showShortcutsModal } from './ShortcutsModal';
+import { EXPERIENCE_MODES, getExperienceMode, setExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 
 // Grouped into two sections so the nav communicates structure instead of
 // 9 flat, equal-weight peers: Workspace (the one merged add-structures/
@@ -39,6 +40,9 @@ export class TopBar {
         this.hasActiveRun = false;
         this.element = null;
         this.memoryInterval = null;
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            this._updateExperiencePickerUI();
+        });
     }
 
     render() {
@@ -83,6 +87,28 @@ export class TopBar {
                 </div>
 
                 <div class="flex items-center flex-wrap lg:flex-nowrap gap-2 shrink-0 font-mono text-label-sm">
+                    <details id="topbar-experience-picker" class="relative group">
+                        <summary class="btn-secondary px-2.5 py-1.5 rounded-md font-label-md text-label-md inline-flex items-center gap-1 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Switch Experience Lens (Ages 8+ Explorer, Student Lab, or PhD Researcher)">
+                            <span id="topbar-experience-icon" class="material-symbols-outlined text-[15px] text-accent">school</span>
+                            <span id="topbar-experience-label">Student</span>
+                            <span class="material-symbols-outlined text-[14px] text-secondary transition-transform group-open:rotate-180">expand_more</span>
+                        </summary>
+                        <div class="absolute right-0 mt-1.5 w-72 p-2 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-1 font-body-sm">
+                            <span class="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-secondary">Experience Lens</span>
+                            ${EXPERIENCE_MODES.map(m => `
+                                <button type="button" data-exp-mode="${m.key}" class="topbar-exp-option text-left p-2 rounded-md hover:bg-surface-raised transition-colors flex flex-col gap-0.5">
+                                    <span class="flex items-center justify-between font-label-md text-label-md text-primary font-semibold">
+                                        <span class="inline-flex items-center gap-1.5">
+                                            <span class="material-symbols-outlined text-[15px] text-accent">${m.icon}</span>
+                                            ${m.label}
+                                        </span>
+                                        <span class="font-mono text-[10px] text-muted">${m.audience}</span>
+                                    </span>
+                                    <span class="text-[11px] text-secondary leading-snug">${m.summary}</span>
+                                </button>
+                            `).join('')}
+                        </div>
+                    </details>
                     <button id="topbar-glossary-btn" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-md text-label-md inline-flex items-center gap-1" title="Open Student Lab Guide &amp; Rosetta Stone Metric Glossary">
                         <span class="material-symbols-outlined text-[15px] text-accent">school</span>
                         <span>Lab Guide</span>
@@ -119,10 +145,27 @@ export class TopBar {
 
         this.element = header;
         this.updateTabStyles();
+        this._updateExperiencePickerUI();
         this.setupEventListeners();
         this.setupTabScrollAffordance();
         this.startMemoryTracking();
         return header;
+    }
+
+    _updateExperiencePickerUI() {
+        if (!this.element) return;
+        const current = getExperienceMode();
+        const activeMeta = EXPERIENCE_MODES.find(m => m.key === current) || EXPERIENCE_MODES[1];
+        const iconEl = this.element.querySelector('#topbar-experience-icon');
+        const labelEl = this.element.querySelector('#topbar-experience-label');
+        if (iconEl) iconEl.textContent = activeMeta.icon;
+        if (labelEl) labelEl.textContent = activeMeta.label;
+        this.element.querySelectorAll('.topbar-exp-option').forEach(btn => {
+            const isSel = btn.dataset.expMode === current;
+            btn.classList.toggle('bg-surface-raised', isSel);
+            btn.classList.toggle('border', isSel);
+            btn.classList.toggle('border-accent/40', isSel);
+        });
     }
 
     // The tab strip has always scrolled horizontally when it doesn't fit
@@ -175,6 +218,13 @@ export class TopBar {
         this.element.querySelector('#topbar-new-ws-btn').addEventListener('click', () => this.onNewWorkspace());
         this.element.querySelector('#topbar-glossary-btn')?.addEventListener('click', () => showGlossaryModal());
         this.element.querySelector('#topbar-shortcuts-btn')?.addEventListener('click', () => showShortcutsModal());
+        this.element.querySelectorAll('.topbar-exp-option').forEach(btn => {
+            btn.addEventListener('click', () => {
+                setExperienceMode(btn.dataset.expMode);
+                const picker = this.element.querySelector('#topbar-experience-picker');
+                if (picker) picker.open = false;
+            });
+        });
         const desktopBtn = this.element.querySelector('#topbar-download-desktop-btn');
         if (desktopBtn) {
             desktopBtn.addEventListener('click', () => showDesktopModal());

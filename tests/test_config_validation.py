@@ -135,10 +135,12 @@ def test_annotation_and_cache_sections_also_fall_back_gracefully(tmp_path, caplo
     assert {"annotation", "cache"} <= warned_sections
 
 
-def test_core_section_still_hard_fails_on_invalid_values(tmp_path):
+def test_core_section_still_hard_fails_on_invalid_values(tmp_path, monkeypatch):
     """Sections every interface genuinely depends on (mustang, pdb, etc.)
     must keep hard-failing - only the Discover-only optional sections get
     the soft fallback above."""
+    monkeypatch.delenv("MUSTANG_BACKEND", raising=False)
+    monkeypatch.setattr("src.utils.config_loader.load_dotenv", lambda *a, **kw: False)
     invalid_config = {
         "app": {"name": "Test", "version": "1.0.0"},
         "core": {},

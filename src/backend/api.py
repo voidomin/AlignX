@@ -463,6 +463,339 @@ def get_rcsb_suggestions(q: Annotated[str, Query(..., min_length=1)]):
         return {"query": q, "suggestions": [], "error": str(e)}
 
 
+_CURATED_PROTEIN_CATALOG: list[dict[str, Any]] = [
+    {
+        "pdb_id": "1EMA",
+        "title": "Green Fluorescent Protein (GFP)",
+        "simple_summary": "The glowing lantern inside crystal jellyfish that revolutionized cell biology.",
+        "organism": "Aequorea victoria (Crystal Jellyfish)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "1.90 Å",
+        "category": "Nature's Superpowers",
+        "keywords": [
+            "jellyfish",
+            "glowing",
+            "glow",
+            "fluorescent",
+            "gfp",
+            "bioluminescence",
+            "green",
+            "light",
+        ],
+    },
+    {
+        "pdb_id": "4HHB",
+        "title": "Human Deoxyhemoglobin",
+        "simple_summary": "The oxygen delivery truck in red blood cells carrying air from lungs to muscles.",
+        "organism": "Homo sapiens (Human)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "1.74 Å",
+        "category": "Human Body",
+        "keywords": [
+            "hemoglobin",
+            "blood",
+            "oxygen",
+            "red blood cell",
+            "breathing",
+            "iron",
+            "heme",
+        ],
+    },
+    {
+        "pdb_id": "2HBS",
+        "title": "Sickle-Cell Deoxyhemoglobin S",
+        "simple_summary": "A single swapped amino acid makes hemoglobin stick together into rigid fibers.",
+        "organism": "Homo sapiens (Human)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.05 Å",
+        "category": "Medicine & Genetics",
+        "keywords": [
+            "sickle",
+            "sickle cell",
+            "anemia",
+            "mutation",
+            "hemoglobin",
+            "blood",
+            "disease",
+        ],
+    },
+    {
+        "pdb_id": "4INS",
+        "title": "Hormone Insulin Hexamer",
+        "simple_summary": "The tiny messenger key that tells your cells to absorb sugar after a meal.",
+        "organism": "Sus scrofa / Human homolog",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "1.50 Å",
+        "category": "Human Body",
+        "keywords": ["insulin", "diabetes", "sugar", "glucose", "hormone", "pancreas"],
+    },
+    {
+        "pdb_id": "1ATP",
+        "title": "cAMP-Dependent Protein Kinase with ATP",
+        "simple_summary": "A molecular master-switch powered by cellular battery fuel (ATP).",
+        "organism": "Mus musculus",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.20 Å",
+        "category": "Drug Discovery",
+        "keywords": ["kinase", "atp", "energy", "cancer", "switch", "drug", "medicine"],
+    },
+    {
+        "pdb_id": "2LYZ",
+        "title": "Hen Egg-White Lysozyme",
+        "simple_summary": "Nature's built-in antibiotic scissors found in human tears, saliva, and egg whites.",
+        "organism": "Gallus gallus",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.00 Å",
+        "category": "Immune Defense",
+        "keywords": [
+            "lysozyme",
+            "tears",
+            "antibiotic",
+            "bacteria",
+            "egg",
+            "enzyme",
+            "saliva",
+        ],
+    },
+    {
+        "pdb_id": "7KRR",
+        "title": "SARS-CoV-2 Spike Receptor-Binding Domain",
+        "simple_summary": "The viral grappling hook that coronaviruses use to latch onto human lung cells.",
+        "organism": "SARS-CoV-2",
+        "method": "ELECTRON MICROSCOPY",
+        "resolution": "3.50 Å",
+        "category": "Viruses & Immunity",
+        "keywords": [
+            "covid",
+            "coronavirus",
+            "sars",
+            "spike",
+            "virus",
+            "vaccine",
+            "pandemic",
+        ],
+    },
+    {
+        "pdb_id": "3RFM",
+        "title": "Adenosine A2A Receptor Bound to Caffeine",
+        "simple_summary": "The brain receptor where caffeine parks to block sleepiness signals.",
+        "organism": "Homo sapiens (Human)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "3.60 Å",
+        "category": "Everyday Chemistry",
+        "keywords": [
+            "caffeine",
+            "coffee",
+            "tea",
+            "sleep",
+            "brain",
+            "receptor",
+            "adenosine",
+        ],
+    },
+    {
+        "pdb_id": "3LR2",
+        "title": "Spider Dragline Silk N-Terminal Domain",
+        "simple_summary": "A smart pH-triggered clamp that spins liquid protein into thread stronger than steel.",
+        "organism": "Euprosthenops australis (Nursery Web Spider)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "1.70 Å",
+        "category": "Nature's Superpowers",
+        "keywords": [
+            "spider",
+            "silk",
+            "web",
+            "thread",
+            "fiber",
+            "biomaterial",
+            "spiderman",
+        ],
+    },
+    {
+        "pdb_id": "4OO8",
+        "title": "CRISPR-Cas9 Gene-Editing Complex",
+        "simple_summary": "Programmable molecular scissors guided by RNA to find and cut exact DNA letters.",
+        "organism": "Streptococcus pyogenes",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.50 Å",
+        "category": "Biotech & Genetics",
+        "keywords": [
+            "crispr",
+            "cas9",
+            "dna",
+            "gene editing",
+            "genetics",
+            "rna",
+            "scissors",
+        ],
+    },
+    {
+        "pdb_id": "1ABT",
+        "title": "Alpha-Bungarotoxin (Snake Venom Neurotoxin)",
+        "simple_summary": "A tiny venom protein from krait snakes that blocks nerve-to-muscle signals.",
+        "organism": "Bungarus multicinctus (Many-Banded Krait)",
+        "method": "NMR",
+        "resolution": "NMR Ensemble",
+        "category": "Nature's Superpowers",
+        "keywords": [
+            "venom",
+            "snake",
+            "toxin",
+            "poison",
+            "neurotoxin",
+            "cobra",
+            "krait",
+        ],
+    },
+    {
+        "pdb_id": "1LCI",
+        "title": "Firefly Luciferase",
+        "simple_summary": "The chemical flashlight enzyme that makes fireflies glow on summer nights.",
+        "organism": "Photinus pyralis (Common Eastern Firefly)",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.00 Å",
+        "category": "Nature's Superpowers",
+        "keywords": [
+            "firefly",
+            "luciferase",
+            "glow",
+            "light",
+            "bug",
+            "bioluminescence",
+        ],
+    },
+    {
+        "pdb_id": "1CAG",
+        "title": "Collagen Triple Helix",
+        "simple_summary": "The braided molecular rope that gives human skin, bones, and tendons their strength.",
+        "organism": "Synthetic / Human Collagen Motif",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "1.90 Å",
+        "category": "Human Body",
+        "keywords": [
+            "collagen",
+            "skin",
+            "bone",
+            "tendon",
+            "rope",
+            "helix",
+            "connective",
+        ],
+    },
+    {
+        "pdb_id": "1IGT",
+        "title": "Intact Immunoglobulin IgG Antibody",
+        "simple_summary": "A Y-shaped immune scout that tags invading germs so your body can clear them.",
+        "organism": "Mus musculus",
+        "method": "X-RAY DIFFRACTION",
+        "resolution": "2.80 Å",
+        "category": "Viruses & Immunity",
+        "keywords": ["antibody", "immune", "igg", "vaccine", "germ", "defense"],
+    },
+]
+
+
+def _match_curated_proteins(query: str, limit: int) -> list[dict[str, Any]]:
+    needle = query.strip().lower()
+    if not needle:
+        return []
+    tokens = [t for t in re.split(r"\s+", needle) if len(t) >= 2]
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for item in _CURATED_PROTEIN_CATALOG:
+        score = 0
+        if needle == item["pdb_id"].lower():
+            score += 20
+        if needle in item["title"].lower() or needle in item["simple_summary"].lower():
+            score += 10
+        for kw in item["keywords"]:
+            if needle in kw or kw in needle:
+                score += 8
+            elif any(tok in kw for tok in tokens):
+                score += 4
+        if score > 0:
+            entry = {k: v for k, v in item.items() if k != "keywords"}
+            entry["curated"] = True
+            scored.append((score, entry))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [entry for _, entry in scored[:limit]]
+
+
+async def _search_rcsb_fulltext(
+    query: str, limit: int, exclude_ids: set[str]
+) -> list[dict[str, Any]]:
+    search_payload = {
+        "query": {
+            "type": "terminal",
+            "service": "full_text",
+            "parameters": {"value": query},
+        },
+        "return_type": "entry",
+        "request_options": {"paginate": {"start": 0, "rows": min(limit + 6, 20)}},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(
+                "https://search.rcsb.org/rcsbsearch/v2/query",
+                json=search_payload,
+            )
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            raw_hits = data.get("result_set") or []
+            candidate_ids: list[str] = []
+            for hit in raw_hits:
+                pid = (hit.get("identifier") or "").strip().upper()
+                if (
+                    len(pid) == 4
+                    and pid not in exclude_ids
+                    and pid not in candidate_ids
+                ):
+                    candidate_ids.append(pid)
+                if len(candidate_ids) >= limit:
+                    break
+            if not candidate_ids:
+                return []
+            meta_map = await PDBManager._fetch_rcsb_metadata(client, candidate_ids)
+            results: list[dict[str, Any]] = []
+            for pid in candidate_ids:
+                meta = meta_map.get(pid) or {}
+                results.append(
+                    {
+                        "pdb_id": pid,
+                        "title": meta.get("title") or f"PDB Entry {pid}",
+                        "simple_summary": None,
+                        "organism": meta.get("organism", "N/A"),
+                        "method": meta.get("method", "N/A"),
+                        "resolution": meta.get("resolution", "N/A"),
+                        "category": "RCSB Archive",
+                        "curated": False,
+                    }
+                )
+            return results
+    except Exception as e:
+        logger.debug(f"RCSB full-text search fallback triggered for {query!r}: {e}")
+        return []
+
+
+@app.get("/api/search-text", tags=["Structures"])
+async def search_structures_by_text(
+    q: Annotated[str, Query(..., min_length=2, max_length=120)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 8,
+):
+    """
+    Plain-English protein search combining instant curated everyday/educational
+    entries with live RCSB Search API v2 full-text results.
+    """
+    cleaned = q.strip()
+    curated = _match_curated_proteins(cleaned, limit)
+    remaining = max(0, limit - len(curated))
+    seen = {item["pdb_id"] for item in curated}
+    live = (
+        await _search_rcsb_fulltext(cleaned, remaining, seen) if remaining > 0 else []
+    )
+    return {"query": cleaned, "results": curated + live}
+
+
 @app.post(
     "/api/chains",
     tags=["Structures"],
@@ -2210,10 +2543,11 @@ def get_morph(
         404: {"description": "Structure PDB not found in the active workspace"},
     },
 )
-def get_ligands(
+async def get_ligands(
     pdb_id: Annotated[str, Query(...)],
     run_id: Annotated[str | None, Query()] = None,
     session_id: Annotated[str | None, Query()] = None,
+    ensure_downloaded: Annotated[bool, Query()] = False,
 ):
     """
     Retrieve ligands present in the specified structure.
@@ -2222,14 +2556,16 @@ def get_ligands(
     _safe_segment(run_id, "run_id")
     _safe_segment(session_id, "session_id")
 
-    pdb_path = _find_structure_pdb_path(pdb_id, run_id, session_id)
+    pdb_path = await _resolve_or_download_pdb_path(
+        pdb_id, run_id, session_id, ensure_downloaded
+    )
     if not pdb_path:
         raise HTTPException(
             status_code=404,
             detail=f"Structure PDB for {pdb_id} not found in active workspace.",
         )
 
-    ligands = ligand_analyzer.get_ligands(pdb_path)
+    ligands = await asyncio.to_thread(ligand_analyzer.get_ligands, pdb_path)
     return {"pdb_id": pdb_id, "ligands": sanitize_for_json(ligands)}
 
 
@@ -2282,10 +2618,11 @@ async def get_ligand_info(ligand_code: Annotated[str, Query(...)]):
         404: {"description": "Structure PDB not found in the active workspace"},
     },
 )
-def get_pockets(
+async def get_pockets(
     pdb_id: Annotated[str, Query(...)],
     run_id: Annotated[str | None, Query()] = None,
     session_id: Annotated[str | None, Query()] = None,
+    ensure_downloaded: Annotated[bool, Query()] = False,
 ):
     """
     Heuristic candidate binding-pocket detection for a structure with no
@@ -2301,14 +2638,16 @@ def get_pockets(
     _safe_segment(run_id, "run_id")
     _safe_segment(session_id, "session_id")
 
-    pdb_path = _find_structure_pdb_path(pdb_id, run_id, session_id)
+    pdb_path = await _resolve_or_download_pdb_path(
+        pdb_id, run_id, session_id, ensure_downloaded
+    )
     if not pdb_path:
         raise HTTPException(
             status_code=404,
             detail=f"Structure PDB for {pdb_id} not found in active workspace.",
         )
 
-    pockets = ligand_analyzer.find_candidate_pockets(pdb_path)
+    pockets = await asyncio.to_thread(ligand_analyzer.find_candidate_pockets, pdb_path)
     return {"pdb_id": pdb_id, "pockets": sanitize_for_json(pockets)}
 
 
@@ -2412,17 +2751,16 @@ def get_clash_score(
         404: {"description": "Structure PDB not found in the active workspace"},
     },
 )
-def get_structure_file(
+async def get_structure_file(
     pdb_id: Annotated[str, Query(...)],
     run_id: Annotated[str | None, Query()] = None,
     session_id: Annotated[str | None, Query()] = None,
+    ensure_downloaded: Annotated[bool, Query()] = False,
 ):
     """
-    Download a structure's raw PDB file directly by id - unlike
-    /api/results/{run_id}/alignment.pdb, this works for any downloaded
-    structure (e.g. a Discover-mode query structure that was never part
-    of a Compare-mode alignment), since it resolves the same way
-    /api/ligands and /api/interactions already do.
+    Download a structure's raw PDB/mmCIF file directly by id. When
+    `ensure_downloaded=true`, transparently re-downloads a valid public
+    structure ID if ephemeral disk lost it between requests.
     """
     from fastapi.responses import PlainTextResponse
 
@@ -2430,14 +2768,36 @@ def get_structure_file(
     _safe_segment(run_id, "run_id")
     _safe_segment(session_id, "session_id")
 
-    pdb_path = _find_structure_pdb_path(pdb_id, run_id, session_id)
+    pdb_path = await _resolve_or_download_pdb_path(
+        pdb_id, run_id, session_id, ensure_downloaded
+    )
     if not pdb_path:
         raise HTTPException(
             status_code=404,
             detail=f"Structure PDB for {pdb_id} not found in active workspace.",
         )
 
-    return PlainTextResponse(content=pdb_path.read_text(), media_type=_TEXT_PLAIN)
+    content = await asyncio.to_thread(
+        pdb_path.read_text, encoding="utf-8", errors="replace"
+    )
+    return PlainTextResponse(content=content, media_type=_TEXT_PLAIN)
+
+
+async def _resolve_or_download_pdb_path(
+    pdb_id: str,
+    run_id: str | None,
+    session_id: str | None,
+    ensure_downloaded: bool = False,
+) -> Path | None:
+    pdb_path = _find_structure_pdb_path(pdb_id, run_id, session_id)
+    if pdb_path:
+        return pdb_path
+    if ensure_downloaded and PDBManager.validate_pdb_id(pdb_id):
+        coordinator = AnalysisCoordinator(config, session_id=session_id)
+        ok, _msg, downloaded = await coordinator.pdb_manager.download_pdb(pdb_id)
+        if ok and downloaded and downloaded.exists():
+            return downloaded
+    return None
 
 
 def _find_structure_pdb_path(
@@ -2487,11 +2847,12 @@ def _find_structure_pdb_path(
         404: {"description": "Structure PDB not found in the active workspace"},
     },
 )
-def get_interactions(
+async def get_interactions(
     pdb_id: Annotated[str, Query(...)],
     ligand_id: Annotated[str, Query(...)],
     run_id: Annotated[str | None, Query()] = None,
     session_id: Annotated[str | None, Query()] = None,
+    ensure_downloaded: Annotated[bool, Query()] = False,
 ):
     """
     Perform binding site analysis and return interaction details.
@@ -2500,14 +2861,18 @@ def get_interactions(
     _safe_segment(run_id, "run_id")
     _safe_segment(session_id, "session_id")
 
-    pdb_path = _find_structure_pdb_path(pdb_id, run_id, session_id)
+    pdb_path = await _resolve_or_download_pdb_path(
+        pdb_id, run_id, session_id, ensure_downloaded
+    )
     if not pdb_path:
         raise HTTPException(
             status_code=404,
             detail=f"Structure PDB for {pdb_id} not found in active workspace.",
         )
 
-    interactions = ligand_analyzer.calculate_interactions(pdb_path, ligand_id)
+    interactions = await asyncio.to_thread(
+        ligand_analyzer.calculate_interactions, pdb_path, ligand_id
+    )
     _add_aligned_resi(interactions, pdb_id, pdb_path, run_id)
 
     return {

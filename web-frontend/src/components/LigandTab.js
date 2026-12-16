@@ -640,7 +640,7 @@ export class LigandTab {
         if (!banner) return;
 
         const currentPdb = this.selectedPDBs[this.currentStructureIndex];
-        if (!currentPdb || (!this.currentRunId && this.ligandsList.length === 0)) {
+        if (!currentPdb) {
             banner.classList.add('hidden');
             banner.classList.remove('flex');
             banner.innerHTML = '';
@@ -705,14 +705,20 @@ export class LigandTab {
         const desc = this.element.querySelector('#ligand-pocket-desc');
         if (desc) {
             desc.replaceChildren();
-            desc.appendChild(document.createTextNode('Superimpose 2 or more protein structures in the '));
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.id = 'ligand-goto-workspace-btn';
-            btn.className = 'text-accent underline font-medium hover:opacity-80';
-            btn.textContent = 'Workspace';
-            desc.appendChild(btn);
-            desc.appendChild(document.createTextNode(' to analyze ligand binding pockets, contacts, and drug potency.'));
+            if (this.selectedPDBs.length === 0) {
+                desc.appendChild(document.createTextNode('Add 1 or more protein structures in the '));
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.id = 'ligand-goto-workspace-btn';
+                btn.className = 'text-accent underline font-medium hover:opacity-80';
+                btn.textContent = 'Workspace';
+                desc.appendChild(btn);
+                desc.appendChild(document.createTextNode(' to analyze bound drugs, pocket geometry, and ChEMBL bioactivity.'));
+            } else if (this.ligandsList.length > 0) {
+                desc.appendChild(document.createTextNode('Select a bound ligand from the dropdown above to highlight its 3D pocket, contacts, and chemical bioactivity.'));
+            } else {
+                desc.appendChild(document.createTextNode('No co-crystallized ligand detected — explore predicted surface cavities below or switch structures above.'));
+            }
         }
 
         const metricsRow = this.element.querySelector('#pocket-metrics-row');

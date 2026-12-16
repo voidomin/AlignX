@@ -186,6 +186,11 @@ class PDBManager:
         )
         self.timeout = config.get("pdb", {}).get("timeout", 60)
         self.max_size_mb = config.get("pdb", {}).get("max_file_size_mb", 500)
+        filtering_cfg = config.get("filtering", {})
+        self.auto_filter_large_files = filtering_cfg.get(
+            "auto_filter_large_files", True
+        )
+        self.size_threshold_mb = filtering_cfg.get("size_threshold_mb", 50)
 
         # Namespace directories by session ID if provided
         if session_id:
@@ -429,23 +434,34 @@ class PDBManager:
     async def _fetch_pdb_response(
         self, pdb_id: str, client: httpx.AsyncClient, manage_client: bool
     ) -> tuple[bool, str, httpx.Response | None]:
-        """`pdb_id` is expected already-uppercased by the caller - matches
-        the original branch's own `pdb_id = pdb_id.upper()`, which also
-        affected the outer function's later cache-registration/log-message
-        pdb_id, so that reassignment stays at the call site."""
+        """`pdb_id` is expected already-uppercased by the caller. Large RCSB
+        entries (>99,999 atoms or >62 chains) are published only as .cif and
+        return 404 for .pdb, so a 404 falls back to .cif before failing."""
         url = f"{self.pdb_source}{pdb_id}.pdb"
         try:
             logger.info(f"Attempting PDB download from: {url}")
             response = await client.get(url, follow_redirects=True)
-            if response.status_code != 200:
-                logger.error(
-                    f"Download for {pdb_id} failed with status code {response.status_code}"
+            if response.status_code == 200:
+                return True, "ok", response
+
+            if response.status_code == 404:
+                cif_url = f"{self.pdb_source}{pdb_id}.cif"
+                logger.info(
+                    f"PDB format 404 for {pdb_id}; attempting mmCIF fallback: {cif_url}"
                 )
-                if manage_client:
-                    await client.aclose()
-                return False, f"Download failed (Status {response.status_code})", None
-            return True, "ok", response
+                cif_resp = await client.get(cif_url, follow_redirects=True)
+                if cif_resp.status_code == 200:
+                    return True, "cif", cif_resp
+
+            logger.error(
+                f"Download for {pdb_id} failed with status code {response.status_code}"
+            )
+            if manage_client:
+                await client.aclose()
+            return False, f"Download failed (Status {response.status_code})", None
         except Exception as e:
+            if manage_client:
+                await client.aclose()
             return False, f"PDB Download failed: {e}", None
 
     def _resolve_output_file(self, pdb_id: str, source: str) -> Path:
@@ -534,17 +550,28 @@ class PDBManager:
         if not success:
             return False, msg, None
 
-        # 3. SAVE FILE (Unified for PDB/AF)
+        # 3. SAVE FILE (Unified for PDB/AF/mmCIF fallback)
         try:
-            # Check file size
-            file_size = len(response.content)
+            content_bytes = response.content
+            file_size = len(content_bytes)
             file_size_mb = file_size / (1024 * 1024)
+            if file_size_mb > self.max_size_mb:
+                if manage_client:
+                    await client.aclose()
+                return (
+                    False,
+                    f"File too large ({file_size_mb:.1f} MB, limit is {self.max_size_mb} MB)",
+                    None,
+                )
+
+            if msg == "cif" or content_bytes.lstrip().startswith(b"data_"):
+                output_file = output_file.with_suffix(".cif")
 
             # Synchronous file I/O blocks the whole event loop for its
             # duration - to_thread offloads it to a worker thread, same
             # pattern already used for other blocking work in this
             # codebase (e.g. api.py's Mustang/Foldseek pipeline calls).
-            await asyncio.to_thread(_write_bytes, output_file, response.content)
+            await asyncio.to_thread(_write_bytes, output_file, content_bytes)
 
             if manage_client:
                 await client.aclose()
@@ -596,25 +623,47 @@ class PDBManager:
 
         chains = []
         total_residues = 0
+        total_atoms = 0
+        hetatm_count = 0
 
         for chain in model:
             chain_id = chain.id
             residues = list(chain.get_residues())
+            chain_atoms = 0
+            for res in residues:
+                chain_atoms += len(res)
+                hetflag = res.id[0].strip()
+                if (
+                    hetflag
+                    and hetflag not in ("W", "H_HOH")
+                    and res.resname.strip() != "HOH"
+                ):
+                    hetatm_count += 1
             chains.append(
                 {
                     "id": chain_id,
                     "residue_count": len(residues),
+                    "atom_count": chain_atoms,
                     "gaps": _detect_residue_gaps(residues),
                 }
             )
             total_residues += len(residues)
+            total_atoms += chain_atoms
 
         file_size_mb = pdb_file.stat().st_size / (1024 * 1024)
+        is_large_structure = bool(
+            self.auto_filter_large_files
+            and (file_size_mb >= self.size_threshold_mb or total_atoms > 25000)
+        )
 
         return {
             "file_size_mb": file_size_mb,
             "chains": chains,
             "total_residues": total_residues,
+            "total_atoms": total_atoms,
+            "hetatm_count": hetatm_count,
+            "is_large_structure": is_large_structure,
+            "format": "cif" if pdb_file.suffix.lower() == ".cif" else "pdb",
             "num_models": num_models,
             "is_nmr": num_models > 1,
         }

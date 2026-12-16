@@ -6,8 +6,17 @@ import {
     getChimeraxScriptUrl,
     getRmsdCsvUrl,
     getCitationsUrl,
+    getStructureFileUrl,
 } from '../api';
 import { escapeHtml } from '../escapeHtml';
+
+function buildMethodsParagraph(selectedPDBs, isAligned) {
+    const ids = selectedPDBs.length > 0 ? selectedPDBs.join(', ') : 'target structures';
+    if (isAligned) {
+        return `Multiple structural alignment and superposition of ${ids} were performed in StructScope using MUSTANG v3.2.3 (Konagurthu et al., Proteins 2006) with independent pairwise TM-score normalization via tmtools (Zhang & Skolnick, NAR 2005) and interactive WebGL molecular visualization rendered in 3Dmol.js (Rego & Koes, Bioinformatics 2015). Functional domain and clinical variant annotations were aggregated via Foldseek, InterPro, SIFTS, and ClinVar.`;
+    }
+    return `Three-dimensional structural inspection, pocket geometry analysis, and biophysical annotation of ${ids} were performed in StructScope using BioPython (Cock et al., Bioinformatics 2009) and 3Dmol.js WebGL molecular rendering (Rego & Koes, Bioinformatics 2015), with domain and clinical annotations cross-referenced against InterPro, SIFTS, ChEMBL, and ClinVar.`;
+}
 
 export const REPORT_SECTIONS = [
     {
@@ -66,7 +75,7 @@ export const PRESETS = {
     },
 };
 
-export function showExportModal({ runId, selectedPDBs = [] }) {
+export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = null }) {
     const existing = document.getElementById('export-studio-modal');
     if (existing) {
         existing.remove();
@@ -76,7 +85,7 @@ export function showExportModal({ runId, selectedPDBs = [] }) {
     overlay.id = 'export-studio-modal';
     overlay.className = 'fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm transition-opacity duration-200';
 
-    if (!runId) {
+    if (!runId && selectedPDBs.length === 0) {
         overlay.innerHTML = `
             <div class="relative w-full max-w-lg bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4">
                 <div class="flex items-start justify-between">
@@ -94,7 +103,7 @@ export function showExportModal({ runId, selectedPDBs = [] }) {
                     </button>
                 </div>
                 <div class="p-4 rounded-lg bg-surface-raised border border-border-subtle font-body-sm text-secondary leading-relaxed">
-                    Please select 2 or more structures and click <strong class="text-primary">Run Alignment</strong> in the Workspace tab, or load a completed run from the History tab.
+                    Add 1 structure to export coordinates, 2× publication 3D figures, and manuscript methods, or select 2+ structures and click <strong class="text-primary">Run Alignment</strong> for full pairwise reports &amp; Jupyter notebooks.
                 </div>
                 <div class="flex justify-end pt-2">
                     <button id="dismiss-export-modal-btn" type="button" class="btn-primary px-4 py-2 rounded-md font-label-md text-label-md">
@@ -108,6 +117,74 @@ export function showExportModal({ runId, selectedPDBs = [] }) {
         const closeModal = () => overlay.remove();
         overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
         overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) closeModal();
+        });
+        return overlay;
+    }
+
+    if (!runId && selectedPDBs.length > 0) {
+        const methodsText = buildMethodsParagraph(selectedPDBs, false);
+        overlay.innerHTML = `
+            <div class="relative w-full max-w-xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+                <div class="flex items-start justify-between">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-lg bg-accent-muted flex items-center justify-center text-accent">
+                            <span class="material-symbols-outlined text-[24px]">deployed_code</span>
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Structure &amp; Figure Export Studio</h3>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent uppercase font-semibold">Single / Pre-Align</span>
+                            </div>
+                            <p class="font-body-sm text-body-sm text-secondary">${escapeHtml(selectedPDBs.join(', '))}</p>
+                        </div>
+                    </div>
+                    <button id="close-export-modal-btn" type="button" class="text-secondary hover:text-primary p-1 rounded-md transition-colors" aria-label="Close modal">
+                        <span class="material-symbols-outlined text-[20px]">close</span>
+                    </button>
+                </div>
+                <div class="flex flex-col gap-2">
+                    <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Coordinate Files &amp; High-DPI Figure</span>
+                    <div class="flex flex-wrap gap-2">
+                        ${selectedPDBs.map(pid => `
+                            <a href="${getStructureFileUrl(pid, undefined, true)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-2 rounded-md font-mono text-[12px] inline-flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[16px] text-accent">download</span>
+                                <span>Download ${escapeHtml(pid)}</span>
+                            </a>
+                        `).join('')}
+                        ${onCaptureHiDpiPng ? `
+                            <button type="button" id="export-single-hidpi-btn" class="btn-primary px-3 py-2 rounded-md font-label-sm text-label-sm inline-flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[16px]">high_quality</span>
+                                <span>Capture 2× Publication PNG</span>
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+                <div class="flex flex-col gap-1.5 pt-2 border-t border-border">
+                    <div class="flex items-center justify-between">
+                        <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Manuscript Methods Paragraph</span>
+                        <button type="button" id="copy-methods-btn" class="text-accent hover:underline font-label-sm text-[11px]">Copy Text</button>
+                    </div>
+                    <p id="export-methods-text" class="p-3 rounded-lg bg-surface-raised border border-border-subtle font-body-sm text-[11px] text-secondary leading-relaxed select-all">${escapeHtml(methodsText)}</p>
+                </div>
+                <p class="font-body-sm text-[11px] text-muted">Tip: Add 2+ structures and click <strong class="text-secondary">Run Structural Alignment</strong> to unlock pairwise PDF reports, Jupyter notebooks, and PyMOL/ChimeraX scripts.</p>
+                <div class="flex justify-end pt-2 border-t border-border">
+                    <button id="dismiss-export-modal-btn" type="button" class="btn-secondary px-4 py-2 rounded-md font-label-md text-label-md">Done</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        const closeModal = () => overlay.remove();
+        overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
+        overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
+        overlay.querySelector('#export-single-hidpi-btn')?.addEventListener('click', () => {
+            onCaptureHiDpiPng();
+        });
+        overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
+            navigator.clipboard?.writeText(methodsText);
+            e.currentTarget.textContent = 'Copied!';
+        });
         overlay.addEventListener('click', (e) => {
             if (e.target === overlay) closeModal();
         });
@@ -246,6 +323,15 @@ export function showExportModal({ runId, selectedPDBs = [] }) {
                 </div>
             </div>
 
+            <!-- Auto-Generated Manuscript Methods & Citations -->
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-border">
+                <div class="flex items-center justify-between">
+                    <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Auto-Generated Manuscript Methods</span>
+                    <button type="button" id="copy-methods-btn" class="text-accent hover:underline font-label-sm text-[11px]">Copy Methods</button>
+                </div>
+                <p id="export-methods-text" class="p-2.5 rounded-lg bg-surface-raised border border-border-subtle font-body-sm text-[11px] text-secondary leading-relaxed select-all">${escapeHtml(buildMethodsParagraph(selectedPDBs, true))}</p>
+            </div>
+
             <!-- Footer -->
             <div class="flex items-center justify-end gap-3 pt-3 border-t border-border">
                 <button id="dismiss-export-modal-btn" type="button" class="btn-secondary px-4 py-2 rounded-md font-label-md text-label-md">
@@ -260,6 +346,10 @@ export function showExportModal({ runId, selectedPDBs = [] }) {
     const closeModal = () => overlay.remove();
     overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
     overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
+    overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
+        navigator.clipboard?.writeText(buildMethodsParagraph(selectedPDBs, true));
+        e.currentTarget.textContent = 'Copied!';
+    });
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) closeModal();
     });

@@ -285,5 +285,18 @@ describe('TopBar', () => {
             expect(modal).not.toBeNull();
             modal.remove();
         });
+
+        it('switches global Experience Lens mode via #topbar-experience-picker', () => {
+            localStorage.clear();
+            const bar = makeBar();
+            bar.render();
+
+            expect(bar.element.querySelector('#topbar-experience-label').textContent).toBe('Student');
+            bar.element.querySelector('[data-exp-mode="explorer"]').click();
+            expect(bar.element.querySelector('#topbar-experience-label').textContent).toBe('Explorer');
+            bar.element.querySelector('[data-exp-mode="researcher"]').click();
+            expect(bar.element.querySelector('#topbar-experience-label').textContent).toBe('Researcher');
+            localStorage.clear();
+        });
     });
 });

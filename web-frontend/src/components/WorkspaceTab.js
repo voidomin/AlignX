@@ -1,6 +1,8 @@
 import { fetchSuggestions, isValidPdbId, fetchValidation, fetchQc, fetchClashScore, fetchCathClassification, fetchAssemblyInfo, screenStructures } from '../api';
 import { escapeHtml } from '../escapeHtml';
 import { QUICK_START_EXAMPLES } from '../quickStartExamples';
+import { STORY_TOURS } from '../storyTours';
+import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 import { DiscoveryPanel } from './DiscoveryPanel';
 
 const SOURCE_LABELS = {
@@ -55,7 +57,16 @@ export class WorkspaceTab {
         this.onChainSelection = props.onChainSelection;
         this.onRunAlignment = props.onRunAlignment;
         this.onQuickStart = props.onQuickStart;
+        this.onPreviewIn3D = props.onPreviewIn3D || null;
+        this.onSearchByText = props.onSearchByText || null;
+        this.onStartStoryTour = props.onStartStoryTour || null;
         this.isSharedView = Boolean(props.isSharedView);
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            if (this.element) {
+                this._syncExperienceModeVisibility();
+                this._renderWorkflowGuide();
+            }
+        });
         this.element = null;
         this.isLoadingChains = false;
         this.isUploading = false;
@@ -105,13 +116,15 @@ export class WorkspaceTab {
 
                 <div class="flex flex-col gap-3">
                     <div class="flex gap-2 relative">
-                        <input id="workspace-add-pdb-input" type="text" placeholder="PDB ID, or AF- / SM- / ESM- accession" aria-label="PDB ID, or AF- / SM- / ESM- accession" class="flex-grow bg-surface-raised border border-border rounded-md px-3 py-1.5 text-body-sm text-primary focus:outline-none focus:border-accent font-mono uppercase" autocomplete="off"/>
-                        <button id="workspace-add-pdb-btn" class="btn-secondary px-4 py-1.5 rounded-md font-label-md text-label-md">Add</button>
+                        <input id="workspace-add-pdb-input" type="text" placeholder="Search by name (e.g. jellyfish, insulin, caffeine) or enter PDB / AF- ID" aria-label="Search by protein name or enter PDB ID, AF- / SM- / ESM- accession" class="flex-grow bg-surface-raised border border-border rounded-md px-3 py-1.5 text-body-sm text-primary focus:outline-none focus:border-accent font-mono" autocomplete="off"/>
+                        <button id="workspace-add-pdb-btn" class="btn-secondary px-4 py-1.5 rounded-md font-label-md text-label-md">Add / Search</button>
                     </div>
                     <p class="font-body-sm text-[11px] text-muted">
-                        Supported formats: <span class="font-mono text-secondary">4RLT</span> (PDB) &middot; <span class="font-mono text-secondary">AF-P69905-F1</span> (AlphaFold) &middot; <span class="font-mono text-secondary">SM-P69905</span> (SWISS-MODEL) &middot; <span class="font-mono text-secondary">ESM-MGYP...</span>
+                        Type an everyday topic (<span class="text-secondary">glowing jellyfish, sickle cell, caffeine</span>) or an ID: <span class="font-mono text-secondary">4RLT</span> &middot; <span class="font-mono text-secondary">AF-P69905-F1</span> &middot; <span class="font-mono text-secondary">SM-P69905</span> &middot; <span class="font-mono text-secondary">ESM-MGYP...</span>
                     </p>
-                    <div id="workspace-add-pdb-suggestions" class="flex gap-2"></div>
+                    <span id="workspace-input-feedback" class="hidden font-body-sm text-[11px] text-warning"></span>
+                    <div id="workspace-add-pdb-suggestions" class="flex flex-wrap gap-2"></div>
+                    <div id="workspace-text-search-results" class="hidden flex-col gap-2 p-3 rounded-lg bg-surface-raised border border-border-subtle"></div>
 
                     <div id="workspace-input-mode-bar" class="flex flex-wrap items-center gap-2">
                         <button id="workspace-toggle-batch-add-btn" type="button" aria-expanded="${this.batchInputVisible}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-raised font-label-sm text-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
@@ -218,6 +231,7 @@ export class WorkspaceTab {
         this.element = div;
         this.setupEventListeners();
         this.refreshPDBList();
+        this._syncExperienceModeVisibility();
 
         if (this.discoveryPanelVisible) {
             this.element.querySelector('#workspace-discovery-panel-slot').appendChild(this.discoveryPanel.render());
@@ -247,8 +261,96 @@ export class WorkspaceTab {
             });
         };
 
+        const inputFeedback = this.element.querySelector('#workspace-input-feedback');
+        const textSearchContainer = this.element.querySelector('#workspace-text-search-results');
+
+        const setInputFeedback = (msg) => {
+            if (!inputFeedback) return;
+            inputFeedback.textContent = msg || '';
+            inputFeedback.classList.toggle('hidden', !msg);
+        };
+
+        const clearTextSearch = () => {
+            if (!textSearchContainer) return;
+            textSearchContainer.classList.add('hidden');
+            textSearchContainer.innerHTML = '';
+        };
+
+        const runTextSearch = async (rawQuery) => {
+            if (!this.onSearchByText || !textSearchContainer) {
+                setInputFeedback(`"${rawQuery}" is not a recognized PDB/AlphaFold ID. Enter a 4-character PDB code (e.g. 4RLT) or AF-P69905-F1.`);
+                return;
+            }
+            setInputFeedback('');
+            textSearchContainer.classList.remove('hidden');
+            textSearchContainer.innerHTML = `<span class="font-body-sm text-[11px] text-secondary">Searching proteins matching "${escapeHtml(rawQuery)}"…</span>`;
+            try {
+                const data = await this.onSearchByText(rawQuery);
+                const hits = data?.results || [];
+                if (hits.length === 0) {
+                    textSearchContainer.innerHTML = `<span class="font-body-sm text-[11px] text-secondary">No proteins found for "${escapeHtml(rawQuery)}". Try "insulin", "jellyfish", "hemoglobin", or a 4-character PDB ID.</span>`;
+                    return;
+                }
+                textSearchContainer.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <span class="font-label-sm text-[10px] uppercase tracking-wider text-accent font-semibold">Matches for "${escapeHtml(rawQuery)}" — click to add &amp; view in 3D</span>
+                        <button type="button" id="close-text-search-btn" class="text-secondary hover:text-primary text-[11px]">Close</button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        ${hits.map(item => `
+                            <button type="button" data-search-pdb="${escapeHtml(item.pdb_id)}" class="text-search-hit-btn text-left p-2.5 rounded-md bg-surface border border-border-subtle hover:border-accent transition-colors flex flex-col gap-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-label-sm text-label-sm font-semibold text-primary line-clamp-1">${escapeHtml(item.title)}</span>
+                                    <span class="px-1.5 py-0.5 rounded bg-accent-muted text-accent font-mono text-[10px] shrink-0">${escapeHtml(item.pdb_id)}</span>
+                                </div>
+                                ${item.simple_summary ? `<span class="font-body-sm text-[11px] text-secondary line-clamp-2">${escapeHtml(item.simple_summary)}</span>` : ''}
+                                <span class="font-mono text-[10px] text-muted truncate">${escapeHtml([item.organism, item.resolution].filter(v => v && v !== 'N/A').join(' · ') || item.category || 'PDB')}</span>
+                            </button>
+                        `).join('')}
+                    </div>
+                `;
+                textSearchContainer.querySelector('#close-text-search-btn')?.addEventListener('click', clearTextSearch);
+                textSearchContainer.querySelectorAll('.text-search-hit-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const chosenId = btn.dataset.searchPdb;
+                        if (chosenId) {
+                            this.onAddPDB(chosenId);
+                            addInput.value = '';
+                            renderSuggestions([]);
+                            clearTextSearch();
+                        }
+                    });
+                });
+            } catch (err) {
+                textSearchContainer.innerHTML = `<span class="font-body-sm text-[11px] text-error">${escapeHtml(err.message || 'Search failed.')}</span>`;
+            }
+        };
+
+        const handlePrimarySubmit = () => {
+            const raw = addInput.value.trim();
+            if (!raw) {
+                setInputFeedback('Type a protein name (like "jellyfish" or "insulin") or a 4-character PDB code first.');
+                return;
+            }
+            const val = raw.toUpperCase();
+            if (isValidPdbId(val)) {
+                setInputFeedback('');
+                clearTextSearch();
+                this.onAddPDB(val);
+                addInput.value = "";
+                renderSuggestions([]);
+                return;
+            }
+            if (raw.length >= 2 && this.onSearchByText) {
+                void runTextSearch(raw);
+            } else {
+                setInputFeedback(`"${raw}" isn't a valid PDB ID or accession (try 4RLT or AF-P69905-F1).`);
+            }
+        };
+
         addInput.addEventListener('input', () => {
             clearTimeout(this.suggestTimeout);
+            setInputFeedback('');
             const q = addInput.value.trim();
             if (q.length < 1) {
                 renderSuggestions([]);
@@ -263,23 +365,11 @@ export class WorkspaceTab {
             }, 300);
         });
 
-        addBtn.addEventListener('click', () => {
-            const val = addInput.value.trim().toUpperCase();
-            if (isValidPdbId(val)) {
-                this.onAddPDB(val);
-                addInput.value = "";
-                renderSuggestions([]);
-            }
-        });
+        addBtn.addEventListener('click', handlePrimarySubmit);
 
         addInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') {
-                const val = addInput.value.trim().toUpperCase();
-                if (isValidPdbId(val)) {
-                    this.onAddPDB(val);
-                    addInput.value = "";
-                    renderSuggestions([]);
-                }
+                handlePrimarySubmit();
             }
         });
 
@@ -443,10 +533,20 @@ export class WorkspaceTab {
         }
     }
 
+    _syncExperienceModeVisibility() {
+        if (!this.element) return;
+        const isExplorer = getExperienceMode() === 'explorer';
+        ['#workspace-parameters-disclosure', '#workspace-qc-disclosure', '#workspace-screen-disclosure'].forEach(sel => {
+            const el = this.element.querySelector(sel);
+            if (el) el.classList.toggle('hidden', isExplorer);
+        });
+    }
+
     _renderWorkflowGuide() {
         const guideEl = this.element?.querySelector('#workspace-workflow-guide');
         if (!guideEl) return;
 
+        const isExplorer = getExperienceMode() === 'explorer';
         const count = this.selectedPDBs.length;
         let badge;
         let title;
@@ -454,17 +554,21 @@ export class WorkspaceTab {
         let badgeClass = 'bg-surface border border-border-subtle text-secondary';
 
         if (count === 0) {
-            badge = 'Step 1 of 2';
-            title = 'Add Protein Structures';
-            subtitle = 'Enter a 4-character PDB code (e.g. 4RLT), an AlphaFold ID (AF-P69905-F1), upload a .pdb/.cif file, or pick a curated demo below.';
+            badge = isExplorer ? 'Explorer Mode' : 'Step 1 of 2';
+            title = isExplorer ? 'Pick a Molecular Machine to Explore!' : 'Add Protein Structures';
+            subtitle = isExplorer
+                ? 'Type any real-world topic above (like "glowing jellyfish", "caffeine", or "spider silk"), or launch an Interactive 3D Story Tour below!'
+                : 'Search by plain-English protein name, enter a PDB/AlphaFold ID (e.g. 4RLT, AF-P69905-F1), upload a .pdb/.cif file, or pick a curated demo below.';
         } else if (count === 1) {
             badge = 'Single-Structure Mode';
             title = `1 Structure Loaded (${this.selectedPDBs[0]})`;
-            subtitle = "Click 'What is this?' on the card below to discover its function via Foldseek, or add 1 more structure to unlock 3D Structural Alignment.";
+            subtitle = isExplorer
+                ? 'Spin and click any part of your 3D protein on the right to see what each brick does and test mutations — or click "What is this?" below!'
+                : "Inspect it directly in 3D & the Ligands tab, click 'What is this?' to decode its function via Foldseek, or add 1 more structure to run 3D Alignment.";
         } else {
             badge = 'Step 2 of 2';
             title = `Ready to Align (${count} Structures)`;
-            subtitle = "Select chains if needed, then click 'Run Structural Alignment' below to superimpose all structures in 3D.";
+            subtitle = "Click 'View 3D' on any card to preview it individually, or click 'Run Structural Alignment' below to superimpose all structures together.";
             badgeClass = 'bg-accent-muted border border-accent/30 text-accent';
         }
 
@@ -568,14 +672,49 @@ export class WorkspaceTab {
         container.innerHTML = "";
         if (this.selectedPDBs.length === 0) {
             container.innerHTML = `
-                <div class="flex flex-col items-center gap-4 py-4 text-center max-w-3xl mx-auto">
-                    <div class="flex flex-col items-center gap-1">
+                <div class="flex flex-col items-center gap-5 py-4 text-center max-w-3xl mx-auto w-full">
+                    <div class="flex flex-col items-center gap-1 w-full">
+                        <span class="font-headline-sm text-headline-sm font-semibold text-primary flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[20px] text-accent">auto_stories</span>
+                            Interactive 3D Story Tours (Ages 8 to PhD)
+                        </span>
+                        <span class="text-secondary font-body-sm">Fly inside famous molecules step-by-step with guided 3D camera chapters:</span>
+                        <div id="workspace-story-tours" class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left mt-2"></div>
+                    </div>
+                    <div class="flex flex-col items-center gap-1 w-full pt-3 border-t border-border-subtle">
                         <span class="font-headline-sm text-headline-sm font-semibold text-primary">Explore Curated Showcase Demos</span>
                         <span class="text-secondary font-body-sm">Add a structure to analyze it on its own, or 2+ to align them &mdash; or click an example below to instantly populate:</span>
                     </div>
                     <div id="workspace-quick-start" class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left"></div>
                 </div>
             `;
+            const storyToursContainer = container.querySelector('#workspace-story-tours');
+            if (storyToursContainer) {
+                STORY_TOURS.forEach(tour => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = "story-tour-btn group text-left p-3.5 rounded-lg bg-surface border border-border-subtle hover:border-accent hover:bg-surface-raised transition-all duration-150 flex flex-col gap-1 shadow-sm";
+                    btn.innerHTML = `
+                        <div class="flex items-center justify-between w-full">
+                            <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
+                                <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(tour.icon)}</span>
+                                ${escapeHtml(tour.title)}
+                            </span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent">${escapeHtml(tour.tag)}</span>
+                        </div>
+                        <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(tour.summary)}</span>
+                        <span class="font-mono text-[10px] text-muted mt-0.5">PDB ${escapeHtml(tour.pdbId)} &middot; ${tour.chapters.length} Guided Chapters</span>
+                    `;
+                    btn.addEventListener('click', () => {
+                        if (this.onStartStoryTour) {
+                            this.onStartStoryTour(tour);
+                        } else if (this.onAddPDB) {
+                            this.onAddPDB(tour.pdbId);
+                        }
+                    });
+                    storyToursContainer.appendChild(btn);
+                });
+            }
             if (!this.isSharedView && !getOnboardingDismissed()) {
                 const hint = document.createElement('div');
                 hint.id = 'workspace-onboarding-hint';
@@ -729,6 +868,12 @@ export class WorkspaceTab {
         if (meta?.source === 'upload' && meta.original_filename) {
             metaParts.push(escapeHtml(meta.original_filename));
         }
+        if (meta?.total_atoms) {
+            metaParts.push(`${Number(meta.total_atoms).toLocaleString('en-US')} atoms`);
+        }
+        if (meta?.format === 'cif' && meta?.source === 'pdb') {
+            metaParts.push('mmCIF');
+        }
 
         // NMR ensembles only ever have model 1 analyzed (Mustang/RMSD/
         // ligand analysis all need one consistent conformer, not a
@@ -743,6 +888,7 @@ export class WorkspaceTab {
 
         const citationLinkHTML = this._citationLinkHTML(meta);
         const technicalBadges = [
+            meta?.is_large_structure ? `<span class="pdb-large-badge font-body-sm text-[11px] text-warning" title="Large macromolecular assembly - 3D viewer automatically uses fast trace/VDW surface optimizations.">Large complex (${meta.file_size_mb ? meta.file_size_mb.toFixed(1) + ' MB' : '25k+ atoms'})</span>` : '',
             meta?.is_nmr ? `<span class="pdb-nmr-badge font-body-sm text-[11px] text-tertiary" title="Showing model 1 of ${meta.num_models} - other conformers in this NMR ensemble aren't analyzed.">NMR · ${meta.num_models} models (model 1 shown)</span>` : '',
             gapCount > 0 ? `<span class="pdb-gaps-badge font-body-sm text-[11px] text-tertiary" title="${escapeHtml(gapTooltip)}">${gapCount} disordered ${gapLabel}</span>` : '',
             meta?.source === 'pdb' ? `<span id="validation-badge-${pid}" class="pdb-validation-badge font-body-sm text-[11px] text-tertiary" title="From wwPDB's own validation pipeline. Archive percentile is how this structure's clashscore/Ramachandran-outlier rate compares to every other validated entry in the archive - higher is better.">${this._validationBadgeContent(pid)}</span>` : '',
@@ -773,6 +919,7 @@ export class WorkspaceTab {
                     </select>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" class="preview-3d-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${pid}" title="Preview ${pid} individually in the 3D viewer"><span class="material-symbols-outlined text-[14px]">deployed_code</span><span>View 3D</span></button>
                     <button class="discover-structure-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${pid}" title="Identify fold & function via Foldseek"><span class="material-symbols-outlined text-[14px]">travel_explore</span><span>What is this?</span></button>
                     <button class="text-error hover:text-red-400 p-1 rounded-md hover:bg-surface transition-colors remove-pdb-btn" data-pdb="${pid}" aria-label="Remove structure ${pid}">
                         <span class="material-symbols-outlined text-[18px]">delete</span>
@@ -790,6 +937,12 @@ export class WorkspaceTab {
 
         div.querySelector('.remove-pdb-btn').addEventListener('click', () => {
             this.onRemovePDB(pid);
+        });
+
+        div.querySelector('.preview-3d-btn')?.addEventListener('click', () => {
+            if (this.onPreviewIn3D) {
+                this.onPreviewIn3D(pid, this.chainSelections[pid]);
+            }
         });
 
         div.querySelector('.discover-structure-btn').addEventListener('click', () => {

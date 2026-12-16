@@ -1,11 +1,25 @@
-import { getAlignmentPdbUrl, getReportZipUrl, getStructureFileUrl, getMorphFramesUrl, fetchMutationTolerance, fetchAnnotations, fetchDisorderPrediction, fetchFlexibility, fetchPaeDomains } from '../api';
+import {
+    getAlignmentPdbUrl,
+    getReportZipUrl,
+    getStructureFileUrl,
+    getMorphFramesUrl,
+    fetchMutationTolerance,
+    fetchAnnotations,
+    fetchDisorderPrediction,
+    fetchFlexibility,
+    fetchPaeDomains,
+} from '../api';
 import { getResidueHydrophobicityColor, getResidueChargeColor } from '../utils/interactionRenderers';
+import {
+    renderColorLegendBar,
+    renderResidueInspectorCard,
+    renderStoryTourOverlay,
+} from '../utils/viewerOverlays';
+import { onExperienceModeChange } from '../utils/experienceMode';
+import { showToast } from '../utils/toast';
+import { escapeHtml } from '../escapeHtml';
 
-// Qualitative palette for N-structure identity coloring. Deliberately avoids
-// amber/#F59E0B (reserved for the residue-selection highlight) and the
-// coral brand accent (reserved for UI chrome), so chain-identity color never
-// collides with those other two semantic uses of color in the app.
-const CHAIN_COLORS = ['#8B5CF6', '#06B6D4', '#EC4899', '#A3E635', '#FB923C', '#2DD4BF'];
+const CHAIN_COLORS = ['#8B5CF6', '#06B6D4', '#EC4899', '#A3E635', '#FB923C', '#2DD4BF', '#38BDF8', '#F472B6'];
 
 function colorForIndex(i) {
     return CHAIN_COLORS[i % CHAIN_COLORS.length];
@@ -14,132 +28,118 @@ function colorForIndex(i) {
 const STYLE_OPTIONS = [
     { key: 'cartoon', label: 'Cartoon' },
     { key: 'stick', label: 'Stick' },
+    { key: 'ballstick', label: 'Ball & Stick' },
     { key: 'sphere', label: 'Sphere' },
     { key: 'line', label: 'Line' },
+    { key: 'cross', label: 'Cross / Wire' },
 ];
 
-// Grouped (not just flat) so the popover can separate "always available"
-// from "needs a specific structure type" - a scheme's `title` explains why
-// it might be disabled, shown on every option (not just disabled ones) so
-// hovering any scheme tells you what it actually needs.
 const COLOR_SCHEME_OPTIONS = [
-    { key: 'chain', label: 'Chain identity', group: 'General', title: 'Colors each structure a distinct color - always available.' },
-    { key: 'secondary', label: 'Secondary structure', group: 'General', title: 'Colors by real backbone secondary structure (helix/sheet/coil) - always available.' },
-    { key: 'spectrum', label: 'Spectrum (N→C)', group: 'General', title: 'Colors along a gradient from the N-terminus to the C-terminus - always available.' },
+    { key: 'chain', label: 'Chain identity', group: 'General', title: 'Colors each structure or chain a distinct color - always available.' },
+    { key: 'secondary', label: 'Secondary structure', group: 'General', title: 'Colors by backbone secondary structure (helix/sheet/coil) - always available.' },
+    { key: 'spectrum', label: 'Spectrum (N→C)', group: 'General', title: 'Colors along a rainbow gradient from N-terminus to C-terminus - always available.' },
+    { key: 'element', label: 'Element (CPK)', group: 'General', title: 'Standard chemical element coloring (carbon, nitrogen, oxygen, sulfur).' },
+    { key: 'hydrophobicity', label: 'Hydrophobicity (Water-shy)', group: 'Physicochemical', title: 'Kyte-Doolittle scale: warm greasy core vs cool water-loving surface.' },
+    { key: 'charge', label: 'Electrostatics / Charge', group: 'Physicochemical', title: 'Colors positively charged (blue), negatively charged (red), and neutral residues.' },
+    { key: 'bfactor', label: 'Thermal B-factor', group: 'Physicochemical', title: 'Colors atoms by crystallographic mobility / temperature factor.' },
     { key: 'confidence', label: 'pLDDT Confidence', group: 'Prediction-derived', title: 'Requires an AlphaFold- or ESM Atlas-sourced structure in the run.' },
     { key: 'pae-domains', label: 'PAE-derived domains', group: 'Prediction-derived', title: 'Requires an AlphaFold-sourced structure in the run (needs its real PAE matrix).' },
-    { key: 'flexibility', label: 'Predicted flexibility (GNM)', group: 'Prediction-derived', title: "A real-time Gaussian Network Model prediction, computed from any structure's own coordinates." },
+    { key: 'flexibility', label: 'Predicted flexibility (GNM)', group: 'Prediction-derived', title: "Real-time Gaussian Network Model prediction computed from the structure's coordinates." },
     { key: 'missense', label: 'Mutation tolerance (AlphaMissense)', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
     { key: 'domain', label: 'InterPro domains', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
     { key: 'disorder', label: 'Sequence disorder (MobiDB)', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
 ];
 
-// A distinct qualitative palette for domain coloring, deliberately
-// different from CHAIN_COLORS above (a structure's own chain-identity
-// color must stay visually distinguishable from "which domain a residue
-// falls in," since a domain-colored view still shows per-structure
-// context via the HUD, not via this palette) - and avoiding amber
-// (#F59E0B, reserved for the residue-selection highlight) for the same
-// reason CHAIN_COLORS does.
 const DOMAIN_COLORS = ['#38BDF8', '#F472B6', '#84CC16', '#A78BFA', '#FB7185', '#2DD4BF', '#FBBF24', '#60A5FA'];
 
 function colorForDomainIndex(i) {
     return DOMAIN_COLORS[i % DOMAIN_COLORS.length];
 }
 
-// Shared "highlighted/selected" amber semantic (matches .row-selected) -
-// used for both residue-selection highlighting and the measurement tool's
-// markers/connector, since both mean "the thing the user explicitly picked."
 const HIGHLIGHT_COLOR = '#F59E0B';
+const LARGE_SURFACE_ATOM_WARNING = 18000;
+const MEGA_STRUCTURE_ATOM_THRESHOLD = 25000;
 
 export class Viewer3D {
     element = null;
     viewer = null;
     currentRunId = null;
     isSurfaceVisible = false;
-    // One entry per aligned input structure, in submission order.
-    // mustangChain is always chr(65+i) — the sequential chain letter
-    // Mustang assigns in alignment.pdb regardless of the structure's
-    // original source chain. sourceChain is only for HUD display text.
+    surfaceType = 'SAS';
+    surfaceOpacity = 0.45;
+    surfaceColorMode = 'white';
+
     structures = [];
+    singleModelChains = [];
+    hiddenKeys = new Set();
     rmsdDf = null;
 
-    // Representation + coloring are orthogonal choices, both applied via
-    // _styleFor() - switching either re-applies to whatever's currently
-    // loaded. 'confidence' replaces the old standalone confidenceColoringEnabled
-    // boolean; it's just one of four color schemes now.
+    defaultStyle = 'cartoon';
     currentStyle = 'cartoon';
     currentColorScheme = 'chain';
-    // Keyed by pdbId -> { [authorResi]: averagePathogenicity } once fetched
-    // (see loadMissenseScores) - unlike pLDDT, this can't be read off
-    // atoms already in the loaded model, so it's a separate lazy fetch
-    // rather than something _missenseColorPartFor can compute on its own.
+    showHetatms = true;
+    showWaters = false;
+    fastBackboneMode = false;
+    canvasBg = '#050608';
+    hudHidden = false;
+    isOrthographic = false;
+    pinMeasurements = false;
+
+    loadedAtomCount = 0;
+    loadedResidueCount = 0;
+    _initialCameraView = null;
+
     missenseScoresByPdbId = {};
-    // Keyed by pdbId -> { [authorResi]: colorHex }, one color per InterPro
-    // domain, flattened from that structure's own annotation fetch (see
-    // loadDomainColors) - unlike the existing "Highlight in 3D" button
-    // (one domain at a time, everything else ghosted), this colors every
-    // domain simultaneously and persistently, the same way pLDDT/missense
-    // color the whole structure by a per-residue value.
     domainColorsByPdbId = {};
-    // Keyed by pdbId -> { [authorResi]: disorderScore(0-1) } - real
-    // sequence-based intrinsic-disorder prediction from MobiDB (see
-    // loadDisorderScores). Same per-residue-lookup shape as
-    // missenseScoresByPdbId; reuses _missenseColorForScore's green
-    // (ordered) -> red (disordered) gradient since it's the same 0-1
-    // "how much should you distrust this position" semantic.
     disorderScoresByPdbId = {};
-    // Keyed by pdbId -> { [authorResi]: flexibilityScore(0-1) } - real-time
-    // GNM flexibility prediction (see loadFlexibilityScores), no external
-    // API call at all unlike every other per-residue score here. Same
-    // colorfunc shape and gradient as missense/disorder.
     flexibilityScoresByPdbId = {};
-    // Keyed by pdbId -> { [authorResi]: colorHex } - PAE-derived rigid-
-    // domain grouping (see loadPaeDomains), reusing DOMAIN_COLORS/
-    // colorForDomainIndex from the existing InterPro "Color by domain"
-    // scheme's palette. Distinct from that scheme: this is graph
-    // connectivity in the structure's own real PAE matrix, not sequence-
-    // based InterPro domain boundaries.
     paeDomainColorsByPdbId = {};
 
-    // Click behavior branches on this - 'inspect' (default, informational
-    // residue lookup) vs 'measure' (2-click atom-to-atom distance). Mutually
-    // exclusive by construction so at most one kind of on-canvas label/shape
-    // set exists at a time (see _clearMeasurement/_clearInspectLabel).
     interactionMode = 'inspect';
     inspectLabelHandle = null;
+    lastInspectedAtom = null;
     measurePoints = [];
     measureHandles = [];
 
     isSpinning = false;
-
-    // Morph animation only makes sense for exactly 2 aligned structures in
-    // a real (non-Discover-mode single-structure) run - see loadMorph.
     isMorphing = false;
+    activeTour = null;
+    activeTourStep = 0;
+
+    constructor(props = {}) {
+        this.onAtomSelect = props.onAtomSelect || null;
+        this.onQuickPreviewPdb = props.onQuickPreviewPdb || null;
+        this.onFetchClinvar = props.onFetchClinvar || null;
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            this._refreshColorLegend();
+            if (this.lastInspectedAtom) {
+                this._renderInspectorOverlay(this.lastInspectedAtom);
+            }
+            if (this.activeTour) {
+                this._renderTourOverlay();
+            }
+        });
+    }
 
     render() {
         const div = document.createElement('div');
-        // v4: the persistent viewer is the one "raised" surface in the shell
-        // (panel-raised + shadow-panel, see style.css/tailwind.config.js) -
-        // everything else stays flat, so this one soft lift reads as
-        // deliberate rather than the whole UI looking inconsistently boxy.
         div.className = "flex-1 panel-raised shadow-panel rounded-lg flex flex-col overflow-hidden relative [&:fullscreen]:rounded-none";
         div.innerHTML = `
             <!-- Viewport Header -->
             <div class="px-4 py-3 border-b border-border flex flex-col gap-2">
                 <div class="flex flex-wrap justify-between items-center gap-2">
                     <div class="flex items-center gap-2">
-                        <h3 class="font-body-md text-body-md font-semibold text-primary">Superposition Viewer</h3>
+                        <h3 id="viewer-title-heading" class="font-body-md text-body-md font-semibold text-primary">3D Molecular Viewer</h3>
                         <span id="viewer-mode-badge" class="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-surface-raised border border-border-subtle text-secondary" title="Click any residue on the 3D model to inspect it">Inspect mode</span>
                     </div>
-                    <div class="flex gap-1.5 items-center">
+                    <div class="flex gap-1.5 items-center flex-wrap">
                         <details id="viewer-style-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Representation Style" aria-label="Representation Style">
                                 <span class="material-symbols-outlined text-[16px]">view_in_ar</span>
                                 <span class="font-label-sm text-[11px]">Style</span>
                                 <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[130px]">
+                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
                                 ${STYLE_OPTIONS.map(o => `
                                     <button data-style="${o.key}" class="viewer-style-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors">${o.label}</button>
                                 `).join('')}
@@ -151,7 +151,7 @@ export class Viewer3D {
                                 <span class="font-label-sm text-[11px]">Color</span>
                                 <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[220px] max-h-[70vh] overflow-y-auto">
+                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[235px] max-h-[70vh] overflow-y-auto">
                                 ${(() => {
                                     let lastGroup = null;
                                     return COLOR_SCHEME_OPTIONS.map(o => {
@@ -167,15 +167,97 @@ export class Viewer3D {
                                 })()}
                             </div>
                         </details>
-                        <button id="btn-toggle-surface" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Surface" aria-label="Toggle Surface">
+                        <button id="btn-toggle-surface" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Molecular Surface" aria-label="Toggle Surface">
                             <span class="material-symbols-outlined text-[16px]">blur_on</span>
                             <span class="font-label-sm text-[11px]">Surface</span>
                         </button>
+                        <details id="viewer-studio-picker" class="group relative">
+                            <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Scene Layers, Slice Clipping &amp; Publication Figure Studio" aria-label="3D Studio Tools">
+                                <span class="material-symbols-outlined text-[16px]">tune</span>
+                                <span class="font-label-sm text-[11px]">Studio</span>
+                                <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
+                            </summary>
+                            <div class="absolute right-0 top-full mt-1 z-30 bg-surface border border-border rounded-lg shadow-panel p-3 flex flex-col gap-3 w-[275px] max-h-[75vh] overflow-y-auto text-[11px]">
+                                <div class="flex flex-col gap-1.5">
+                                    <span class="font-label-sm text-secondary uppercase tracking-wider">Molecular Layers</span>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary">
+                                        <span>Show bound ligands / drugs</span>
+                                        <input id="chk-show-hetatms" type="checkbox" checked class="accent-accent"/>
+                                    </label>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary">
+                                        <span>Show water molecules (HOH)</span>
+                                        <input id="chk-show-waters" type="checkbox" class="accent-accent"/>
+                                    </label>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary" title="Renders C-alpha trace only for smooth FPS on giant complexes">
+                                        <span>Fast backbone trace (large files)</span>
+                                        <input id="chk-fast-backbone" type="checkbox" class="accent-accent"/>
+                                    </label>
+                                </div>
+                                <div class="flex flex-col gap-1.5 pt-2 border-t border-border-subtle">
+                                    <span class="font-label-sm text-secondary uppercase tracking-wider">Surface &amp; Pocket Slice</span>
+                                    <div class="grid grid-cols-2 gap-1.5">
+                                        <select id="select-surface-type" aria-label="Surface calculation type" class="bg-surface-raised border border-border-subtle rounded px-1.5 py-1 text-primary font-mono text-[11px]">
+                                            <option value="SAS">SAS (Solvent)</option>
+                                            <option value="SES">SES (Molecular)</option>
+                                            <option value="VDW">VDW (Fast)</option>
+                                        </select>
+                                        <select id="select-surface-color" aria-label="Surface coloring mode" class="bg-surface-raised border border-border-subtle rounded px-1.5 py-1 text-primary font-mono text-[11px]">
+                                            <option value="white">Translucent White</option>
+                                            <option value="hydrophobicity">Hydrophobicity</option>
+                                            <option value="charge">Electrostatics</option>
+                                        </select>
+                                    </div>
+                                    <label class="flex flex-col gap-0.5 text-secondary">
+                                        <span class="flex justify-between"><span>Surface opacity</span><span id="label-surface-opacity" class="font-mono">45%</span></span>
+                                        <input id="slider-surface-opacity" type="range" min="15" max="95" value="45" class="w-full accent-accent"/>
+                                    </label>
+                                    <label class="flex flex-col gap-0.5 text-secondary">
+                                        <span class="flex justify-between"><span>Front slice (clip inside)</span><span id="label-slab-clip" class="font-mono">Off</span></span>
+                                        <input id="slider-slab-clip" type="range" min="0" max="80" value="0" class="w-full accent-accent"/>
+                                    </label>
+                                </div>
+                                <div class="flex flex-col gap-1.5 pt-2 border-t border-border-subtle">
+                                    <span class="font-label-sm text-secondary uppercase tracking-wider">Camera &amp; Measurements</span>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary">
+                                        <span>Orthographic projection</span>
+                                        <input id="chk-ortho-camera" type="checkbox" class="accent-accent"/>
+                                    </label>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary">
+                                        <span>Pin multiple measurements</span>
+                                        <input id="chk-pin-measurements" type="checkbox" class="accent-accent"/>
+                                    </label>
+                                    <div class="flex gap-1.5">
+                                        <button type="button" id="btn-zoom-in" class="btn-secondary flex-1 py-1 rounded text-[11px]">Zoom +</button>
+                                        <button type="button" id="btn-zoom-out" class="btn-secondary flex-1 py-1 rounded text-[11px]">Zoom −</button>
+                                        <button type="button" id="btn-clear-annotations" class="btn-secondary flex-1 py-1 rounded text-[11px]" title="Clear all labels, measurements &amp; highlights">Clear</button>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col gap-1.5 pt-2 border-t border-border-subtle">
+                                    <span class="font-label-sm text-secondary uppercase tracking-wider">Publication Figure Studio</span>
+                                    <label class="flex items-center justify-between text-primary">
+                                        <span>Canvas theme</span>
+                                        <select id="select-canvas-bg" aria-label="Canvas background color" class="bg-surface-raised border border-border-subtle rounded px-1.5 py-1 text-primary font-mono text-[11px]">
+                                            <option value="#050608">Dark Obsidian</option>
+                                            <option value="#FFFFFF">Paper White</option>
+                                            <option value="#1E293B">Presentation Slate</option>
+                                        </select>
+                                    </label>
+                                    <label class="flex items-center justify-between cursor-pointer text-primary">
+                                        <span>Hide HUD overlays</span>
+                                        <input id="chk-hide-hud" type="checkbox" class="accent-accent"/>
+                                    </label>
+                                    <button type="button" id="btn-screenshot-hidpi" class="btn-primary py-1.5 px-2.5 rounded font-label-sm text-[11px] flex items-center justify-center gap-1">
+                                        <span class="material-symbols-outlined text-[14px]">high_quality</span>
+                                        <span>Export 2× Publication PNG</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 </div>
                 <div class="flex flex-wrap justify-between gap-2 items-center pt-1 border-t border-border-subtle">
                     <div class="flex items-center gap-1">
-                        <button id="btn-toggle-measure" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Measurement Mode" aria-label="Toggle Measurement Mode">
+                        <button id="btn-toggle-measure" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Measurement Mode (M)" aria-label="Toggle Measurement Mode">
                             <span class="material-symbols-outlined text-[16px]">straighten</span>
                             <span class="font-label-sm text-[11px]">Measure</span>
                         </button>
@@ -183,13 +265,13 @@ export class Viewer3D {
                             <span class="material-symbols-outlined text-[16px]">movie</span>
                             <span class="font-label-sm text-[11px]">Morph</span>
                         </button>
-                        <button id="btn-toggle-spin" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Auto-Spin" aria-label="Toggle Auto-Spin">
+                        <button id="btn-toggle-spin" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Auto-Spin (S)" aria-label="Toggle Auto-Spin">
                             <span class="material-symbols-outlined text-[16px]">autorenew</span>
                             <span class="font-label-sm text-[11px]">Spin</span>
                         </button>
                     </div>
                     <div class="flex items-center gap-1">
-                        <button id="btn-reset-view" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Reset View & Center" aria-label="Reset View">
+                        <button id="btn-reset-view" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Reset View, Highlights &amp; Center (R)" aria-label="Reset View">
                             <span class="material-symbols-outlined text-[16px]">center_focus_strong</span>
                             <span class="font-label-sm text-[11px]">Reset</span>
                         </button>
@@ -199,14 +281,22 @@ export class Viewer3D {
                                 <span class="font-label-sm text-[11px]">Camera</span>
                                 <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[130px]">
+                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[140px]">
                                 <button data-camera-preset="front" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
                                     <span>Front (Default)</span>
-                                    <span class="font-mono text-[10px] text-muted">Z</span>
+                                    <span class="font-mono text-[10px] text-muted">+Z</span>
+                                </button>
+                                <button data-camera-preset="back" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
+                                    <span>Back</span>
+                                    <span class="font-mono text-[10px] text-muted">180° Y</span>
                                 </button>
                                 <button data-camera-preset="top" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
                                     <span>Top</span>
                                     <span class="font-mono text-[10px] text-muted">90° X</span>
+                                </button>
+                                <button data-camera-preset="bottom" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
+                                    <span>Bottom</span>
+                                    <span class="font-mono text-[10px] text-muted">-90° X</span>
                                 </button>
                                 <button data-camera-preset="side" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
                                     <span>Side</span>
@@ -223,11 +313,11 @@ export class Viewer3D {
                             <span class="material-symbols-outlined text-[16px]">photo_camera</span>
                             <span class="font-label-sm text-[11px]">PNG</span>
                         </button>
-                        <button id="btn-toggle-fullscreen" class="p-1.5 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
+                        <button id="btn-toggle-fullscreen" class="p-1.5 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center" title="Toggle Fullscreen (F)" aria-label="Toggle Fullscreen">
                             <span class="material-symbols-outlined text-[16px]">fullscreen</span>
                         </button>
                         <div class="h-4 w-px bg-border-subtle mx-0.5" aria-hidden="true"></div>
-                        <button id="btn-download-pdb" disabled class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Superimposed Aligned PDB (1-Click)" aria-label="Download Superimposed Aligned PDB">
+                        <button id="btn-download-pdb" disabled class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Active Structure / Superimposed PDB" aria-label="Download Structure PDB">
                             <span class="material-symbols-outlined text-[16px]">download_for_offline</span>
                             <span class="font-label-sm text-[11px]">PDB</span>
                         </button>
@@ -241,19 +331,48 @@ export class Viewer3D {
 
             <!-- 3D Canvas Area -->
             <div id="3d-canvas-container" class="flex-grow relative bg-bg overflow-hidden min-h-[300px]">
-                <!-- 3Dmol viewer div (positioned absolutely to fill the container) -->
                 <div id="viewer-canvas-3dmol" class="w-full h-full absolute inset-0 z-0"></div>
 
-                <!-- Placeholder shown only before an alignment has been run -->
-                <div id="ambient-placeholder" class="absolute inset-0 flex items-center justify-center pointer-events-none z-5 px-8 text-center">
-                    <span class="font-body-sm text-body-sm text-muted">Add 2+ structures and run alignment to view superposition</span>
+                <!-- Loading indicator for single or superimposed 3D loads -->
+                <div id="viewer-loading-overlay" class="hidden absolute inset-0 z-20 items-center justify-center bg-bg/70 backdrop-blur-xs pointer-events-none">
+                    <div class="px-4 py-2.5 rounded-lg bg-surface border border-border shadow-panel flex items-center gap-2 text-body-sm text-primary">
+                        <span class="animate-spin material-symbols-outlined text-[18px] text-accent">sync</span>
+                        <span id="viewer-loading-text">Loading 3D coordinates…</span>
+                    </div>
                 </div>
 
-                <!-- HUD: dynamic per-structure legend -->
-                <div id="hud-structure-legend" class="absolute top-4 left-4 bg-surface border border-border px-3 py-1.5 rounded-md flex flex-col gap-1.5 z-10 max-w-[240px]"></div>
+                <!-- Inline error + retry state so failed fetches never leave a blank black void -->
+                <div id="viewer-error-banner" class="hidden absolute inset-x-6 top-1/2 -translate-y-1/2 z-20 p-4 rounded-lg bg-surface border border-error/40 shadow-panel flex-col items-center text-center gap-2">
+                    <span class="material-symbols-outlined text-[22px] text-error">error</span>
+                    <span id="viewer-error-text" class="font-body-sm text-body-sm text-primary">Failed to load 3D structure.</span>
+                    <button type="button" id="viewer-retry-btn" class="btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm">Retry Load</button>
+                </div>
 
-                <!-- HUD: RMSD (single value for N=2, pairwise list for N>2) -->
-                <div id="hud-rmsd-container" class="absolute top-4 right-4 bg-surface border border-border p-3 rounded-md flex flex-col items-end z-10 font-mono max-h-[220px] overflow-y-auto"></div>
+                <!-- Placeholder shown before any structure is loaded -->
+                <div id="ambient-placeholder" class="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none z-5 px-8 text-center">
+                    <span class="material-symbols-outlined text-[28px] text-muted">deployed_code</span>
+                    <span class="font-body-sm text-body-sm text-muted max-w-xs">Add 1 structure to explore in 3D right away, or 2+ structures to run a 3D superposition</span>
+                    <div id="ambient-quick-samples" class="flex flex-wrap justify-center gap-1.5 pointer-events-auto">
+                        <button type="button" data-sample-pdb="1EMA" class="ambient-sample-btn px-2.5 py-1 rounded-full bg-surface border border-border-subtle hover:border-accent text-[11px] font-label-sm text-secondary hover:text-primary transition-colors">Glowing Jellyfish (1EMA)</button>
+                        <button type="button" data-sample-pdb="4HHB" class="ambient-sample-btn px-2.5 py-1 rounded-full bg-surface border border-border-subtle hover:border-accent text-[11px] font-label-sm text-secondary hover:text-primary transition-colors">Hemoglobin (4HHB)</button>
+                        <button type="button" data-sample-pdb="3RFM" class="ambient-sample-btn px-2.5 py-1 rounded-full bg-surface border border-border-subtle hover:border-accent text-[11px] font-label-sm text-secondary hover:text-primary transition-colors">Caffeine Receptor (3RFM)</button>
+                    </div>
+                </div>
+
+                <!-- HUD: dynamic per-structure / per-chain legend with visibility toggles -->
+                <div id="hud-structure-legend" class="viewer-hud-panel absolute top-4 left-4 bg-surface/95 border border-border px-3 py-1.5 rounded-md flex flex-col gap-1.5 z-10 max-w-[250px] max-h-[210px] overflow-y-auto"></div>
+
+                <!-- HUD: RMSD or Single-Structure status -->
+                <div id="hud-rmsd-container" class="viewer-hud-panel absolute top-4 right-4 bg-surface/95 border border-border p-3 rounded-md flex flex-col items-end z-10 font-mono max-h-[220px] overflow-y-auto"></div>
+
+                <!-- HUD: Color scale & molecular size legend (bottom-left) -->
+                <div id="hud-color-legend" class="viewer-hud-panel hidden absolute bottom-3 left-3 bg-surface/90 border border-border-subtle px-2.5 py-1.5 rounded-md z-10 max-w-[235px]"></div>
+
+                <!-- HUD: Guided Story Tour card (bottom-center/full) -->
+                <div id="hud-story-tour" class="hidden absolute inset-x-3 bottom-3 bg-surface/95 border border-accent/50 shadow-panel p-3.5 rounded-lg z-20 flex flex-col gap-2"></div>
+
+                <!-- HUD: Rich Residue Inspector + Break-a-Protein Playground (bottom) -->
+                <div id="hud-inspect-card" class="hidden absolute inset-x-3 bottom-3 bg-surface/95 border border-border shadow-panel p-3 rounded-lg z-20 flex flex-col gap-1.5"></div>
             </div>
         `;
         this.element = div;
@@ -264,13 +383,6 @@ export class Viewer3D {
         return div;
     }
 
-    // 3Dmol.js loads from a CDN script tag (index.html) with no bundled
-    // fallback - if that CDN is unreachable, $3Dmol is undefined here and
-    // createViewer() throws. Left uncaught, that exception used to
-    // propagate out of the app's synchronous startup render and blank the
-    // entire page, not just this viewer. Caught here so a CDN outage
-    // degrades to a clear inline message in the viewer pane instead -
-    // every other tab (Workspace, Sequence, Analytics, etc.) stays usable.
     init3Dmol() {
         const container = this.element.querySelector('#viewer-canvas-3dmol');
         if (!container) return;
@@ -279,13 +391,9 @@ export class Viewer3D {
         try {
             this.viewer = $3Dmol.createViewer(container, {
                 defaultcolors: $3Dmol.rasmolElementColors,
-                // Needed for #btn-screenshot's pngURI() capture - without this,
-                // some browsers clear the WebGL drawing buffer between frames
-                // and a screenshot taken outside the render callback comes back
-                // blank.
-                preserveDrawingBuffer: true
+                preserveDrawingBuffer: true,
             });
-            this.viewer.setBackgroundColor("#050608");
+            this.viewer.setBackgroundColor(this.canvasBg);
         } catch (err) {
             console.error("3D viewer failed to initialize (3Dmol.js may not have loaded):", err);
             this.viewer = null;
@@ -296,6 +404,15 @@ export class Viewer3D {
         window.addEventListener('resize', () => {
             if (this.viewer) this.viewer.resize();
         });
+    }
+
+    setDefaultStyle(style) {
+        if (!STYLE_OPTIONS.some(o => o.key === style)) return;
+        this.defaultStyle = style;
+        if (this.structures.length === 0) {
+            this.currentStyle = style;
+            this._updateStylePickerUI();
+        }
     }
 
     setupEventListeners() {
@@ -309,34 +426,32 @@ export class Viewer3D {
             });
         });
 
-        // No `if (btn.disabled) return` guard needed here - disabled buttons
-        // never dispatch click events at all (browsers suppress it), so
-        // this listener simply never fires for the disabled option.
         this.element.querySelectorAll('.viewer-colorscheme-option').forEach(btn => {
             btn.addEventListener('click', () => {
-                this.setColorScheme(btn.dataset.scheme);
+                void this.setColorScheme(btn.dataset.scheme);
                 this.element.querySelector('#viewer-colorscheme-picker').open = false;
             });
         });
 
+        this.element.querySelectorAll('.ambient-sample-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const sampleId = btn.dataset.samplePdb;
+                if (sampleId && this.onQuickPreviewPdb) {
+                    this.onQuickPreviewPdb(sampleId);
+                } else if (sampleId) {
+                    void this.loadSingleStructure(sampleId);
+                }
+            });
+        });
+
         toggleSurfaceBtn.addEventListener('click', () => {
-            if (!this.viewer) return;
-            if (this.isSurfaceVisible) {
-                this.viewer.removeAllSurfaces();
-                this.isSurfaceVisible = false;
-            } else {
-                this.viewer.addSurface($3Dmol.SurfaceType.SAS, {
-                    opacity: 0.45,
-                    colorscheme: 'whiteCarbon'
-                });
-                this.isSurfaceVisible = true;
-            }
-            toggleSurfaceBtn.classList.toggle('bg-surface-raised', this.isSurfaceVisible);
-            toggleSurfaceBtn.classList.toggle('text-primary', this.isSurfaceVisible);
-            this.viewer.render();
+            this.toggleSurface();
         });
 
         resetViewBtn.addEventListener('click', () => {
+            this._clearInspectLabel();
+            this._hideInspectorOverlay();
+            this.resetCartoonStyles();
             this.setCameraPreset('center');
         });
 
@@ -356,7 +471,7 @@ export class Viewer3D {
             if (this.isMorphing) {
                 this.stopMorph();
             } else if (this.structures.length === 2 && this.currentRunId) {
-                this.loadMorph(this.structures[0].pdbId, this.structures[1].pdbId);
+                void this.loadMorph(this.structures[0].pdbId, this.structures[1].pdbId);
             }
         });
 
@@ -368,18 +483,12 @@ export class Viewer3D {
             }
         });
 
-        // Registered once (this.element persists for the app's lifetime -
-        // only one Viewer3D instance is ever created) rather than per
-        // toggle, so this never accumulates duplicate listeners.
         this.element.addEventListener('fullscreenchange', () => {
             const isFs = document.fullscreenElement === this.element;
             const btn = this.element.querySelector('#btn-toggle-fullscreen');
             btn.querySelector('.material-symbols-outlined').textContent = isFs ? 'fullscreen_exit' : 'fullscreen';
             btn.classList.toggle('bg-surface-raised', isFs);
             btn.classList.toggle('text-primary', isFs);
-            // The container's actual pixel box changes asynchronously
-            // relative to this event - defer a frame, then again shortly
-            // after as a defensive fallback for slower browsers.
             requestAnimationFrame(() => { if (this.viewer) this.viewer.resize(); });
             setTimeout(() => { if (this.viewer) this.viewer.resize(); }, 150);
         });
@@ -389,12 +498,14 @@ export class Viewer3D {
         });
 
         this.element.querySelector('#btn-screenshot').addEventListener('click', () => {
-            this.downloadScreenshot();
+            this.downloadScreenshot(1);
         });
 
         this.element.querySelector('#btn-download-pdb').addEventListener('click', () => {
             if (this.currentRunId) {
                 window.open(getAlignmentPdbUrl(this.currentRunId), '_blank');
+            } else if (this.structures.length === 1 && this.structures[0]?.pdbId) {
+                window.open(getStructureFileUrl(this.structures[0].pdbId, undefined, true), '_blank');
             }
         });
 
@@ -403,6 +514,142 @@ export class Viewer3D {
                 window.open(getReportZipUrl(this.currentRunId), '_blank');
             }
         });
+
+        this._setupStudioControls();
+    }
+
+    _setupStudioControls() {
+        const el = this.element;
+        el.querySelector('#chk-show-hetatms')?.addEventListener('change', (e) => {
+            this.showHetatms = e.target.checked;
+            this.resetCartoonStyles();
+        });
+        el.querySelector('#chk-show-waters')?.addEventListener('change', (e) => {
+            this.showWaters = e.target.checked;
+            this.resetCartoonStyles();
+        });
+        el.querySelector('#chk-fast-backbone')?.addEventListener('change', (e) => {
+            this.fastBackboneMode = e.target.checked;
+            this.resetCartoonStyles();
+        });
+        el.querySelector('#select-surface-type')?.addEventListener('change', (e) => {
+            this.surfaceType = e.target.value;
+            if (this.isSurfaceVisible) this._rebuildSurface();
+        });
+        el.querySelector('#select-surface-color')?.addEventListener('change', (e) => {
+            this.surfaceColorMode = e.target.value;
+            if (this.isSurfaceVisible) this._rebuildSurface();
+        });
+        el.querySelector('#slider-surface-opacity')?.addEventListener('input', (e) => {
+            const pct = Number.parseInt(e.target.value, 10);
+            this.surfaceOpacity = pct / 100;
+            const lbl = el.querySelector('#label-surface-opacity');
+            if (lbl) lbl.textContent = `${pct}%`;
+            if (this.isSurfaceVisible) this._rebuildSurface();
+        });
+        el.querySelector('#slider-slab-clip')?.addEventListener('input', (e) => {
+            const pct = Number.parseInt(e.target.value, 10);
+            const lbl = el.querySelector('#label-slab-clip');
+            if (lbl) lbl.textContent = pct === 0 ? 'Off' : `${pct}%`;
+            if (!this.viewer) return;
+            if (pct === 0) {
+                this.viewer.setSlab?.(-500, 500);
+            } else {
+                const near = -60 + (pct * 0.75);
+                this.viewer.setSlab?.(near, 500);
+            }
+            this.viewer.render();
+        });
+        el.querySelector('#chk-ortho-camera')?.addEventListener('change', (e) => {
+            this.isOrthographic = e.target.checked;
+            if (this.viewer?.setProjection) {
+                this.viewer.setProjection(this.isOrthographic ? 'orthographic' : 'perspective');
+                this.viewer.render();
+            }
+        });
+        el.querySelector('#chk-pin-measurements')?.addEventListener('change', (e) => {
+            this.pinMeasurements = e.target.checked;
+        });
+        el.querySelector('#btn-zoom-in')?.addEventListener('click', () => {
+            if (this.viewer?.zoom) {
+                this.viewer.zoom(1.25);
+                this.viewer.render();
+            }
+        });
+        el.querySelector('#btn-zoom-out')?.addEventListener('click', () => {
+            if (this.viewer?.zoom) {
+                this.viewer.zoom(0.8);
+                this.viewer.render();
+            }
+        });
+        el.querySelector('#btn-clear-annotations')?.addEventListener('click', () => {
+            this._clearMeasurement();
+            this._clearInspectLabel();
+            this._hideInspectorOverlay();
+            this.resetCartoonStyles();
+        });
+        el.querySelector('#select-canvas-bg')?.addEventListener('change', (e) => {
+            this.canvasBg = e.target.value;
+            if (this.viewer) {
+                this.viewer.setBackgroundColor(this.canvasBg);
+                this.viewer.render();
+            }
+        });
+        el.querySelector('#chk-hide-hud')?.addEventListener('change', (e) => {
+            this.hudHidden = e.target.checked;
+            el.querySelectorAll('.viewer-hud-panel').forEach(p => {
+                p.style.visibility = this.hudHidden ? 'hidden' : 'visible';
+            });
+        });
+        el.querySelector('#btn-screenshot-hidpi')?.addEventListener('click', () => {
+            this.downloadScreenshot(2);
+            const picker = el.querySelector('#viewer-studio-picker');
+            if (picker) picker.open = false;
+        });
+    }
+
+    toggleSurface(forceState) {
+        if (!this.viewer) return;
+        const nextState = typeof forceState === 'boolean' ? forceState : !this.isSurfaceVisible;
+        const toggleSurfaceBtn = this.element?.querySelector('#btn-toggle-surface');
+
+        if (!nextState) {
+            this.viewer.removeAllSurfaces();
+            this.isSurfaceVisible = false;
+        } else {
+            if (this.loadedAtomCount > LARGE_SURFACE_ATOM_WARNING && this.surfaceType !== 'VDW') {
+                this.surfaceType = 'VDW';
+                const sel = this.element?.querySelector('#select-surface-type');
+                if (sel) sel.value = 'VDW';
+                showToast(`Large structure (${this.loadedAtomCount.toLocaleString('en-US')} atoms): switched to fast VDW surface to keep 3D smooth.`, 'info');
+            }
+            this._rebuildSurface();
+            this.isSurfaceVisible = true;
+        }
+        toggleSurfaceBtn?.classList.toggle('bg-surface-raised', this.isSurfaceVisible);
+        toggleSurfaceBtn?.classList.toggle('text-primary', this.isSurfaceVisible);
+        this.viewer.render();
+    }
+
+    _rebuildSurface() {
+        if (!this.viewer) return;
+        this.viewer.removeAllSurfaces();
+        const typeMap = {
+            SAS: $3Dmol?.SurfaceType?.SAS ?? 1,
+            SES: $3Dmol?.SurfaceType?.SES ?? 3,
+            VDW: $3Dmol?.SurfaceType?.VDW ?? 0,
+        };
+        const surfType = typeMap[this.surfaceType] ?? typeMap.SAS;
+        const styleSpec = { opacity: this.surfaceOpacity };
+        if (this.surfaceColorMode === 'hydrophobicity') {
+            styleSpec.colorfunc = (atom) => getResidueHydrophobicityColor(atom.resn);
+        } else if (this.surfaceColorMode === 'charge') {
+            styleSpec.colorfunc = (atom) => getResidueChargeColor(atom.resn);
+        } else {
+            styleSpec.colorscheme = 'whiteCarbon';
+        }
+        this.viewer.addSurface(surfType, styleSpec);
+        this.viewer.render();
     }
 
     _updateStylePickerUI() {
@@ -426,6 +673,18 @@ export class Viewer3D {
             btn.classList.toggle('bg-surface-raised', active);
             btn.classList.toggle('text-primary', active);
         });
+        this._refreshColorLegend();
+    }
+
+    _refreshColorLegend() {
+        const legendBar = this.element?.querySelector('#hud-color-legend');
+        if (!legendBar) return;
+        if (this.structures.length === 0) {
+            legendBar.classList.add('hidden');
+            return;
+        }
+        legendBar.classList.remove('hidden');
+        renderColorLegendBar(legendBar, this.currentColorScheme, this.loadedAtomCount, this.loadedResidueCount);
     }
 
     setStyleRepresentation(style) {
@@ -439,8 +698,6 @@ export class Viewer3D {
         this._updateColorSchemePopoverUI();
         if (scheme === 'missense') {
             await this.loadMissenseScores();
-            // The scheme may have changed again while the fetch was in
-            // flight (a quick double-click) - don't clobber a newer choice.
             if (this.currentColorScheme !== 'missense') return;
         }
         if (scheme === 'domain') {
@@ -462,19 +719,14 @@ export class Viewer3D {
         this.resetCartoonStyles();
     }
 
-    // Fetches the real AlphaMissense mutation-tolerance overlay for every
-    // loaded structure that doesn't have one cached yet. A structure with
-    // no resolvable UniProt accession (e.g. ESM Atlas) or with no
-    // published AlphaMissense data correctly gets an empty map back, not
-    // an error - _missenseColorPartFor then falls back to a neutral color
-    // for it rather than crashing.
     async loadMissenseScores() {
         const missing = this.structures.filter(s => !(s.pdbId in this.missenseScoresByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
             try {
-                const data = await fetchMutationTolerance(structure.pdbId, structure.sourceChain !== '?' ? structure.sourceChain : undefined);
+                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const data = await fetchMutationTolerance(structure.pdbId, chain);
                 this.missenseScoresByPdbId[structure.pdbId] = data.tolerance?.per_residue_average || {};
             } catch (err) {
                 console.error(`Failed to load mutation tolerance for ${structure.pdbId}:`, err);
@@ -483,20 +735,13 @@ export class Viewer3D {
         }));
     }
 
-    // Fetches this structure's own InterPro domain annotation (the same
-    // /api/annotations call AnalyticsTab's Annotations panel already uses)
-    // for every loaded structure that doesn't have a domain-color map
-    // cached yet, and flattens each domain's highlight_chains into one
-    // {[resi]: colorHex} lookup per structure. A structure with no
-    // resolvable UniProt accession or no InterPro coverage correctly gets
-    // an empty map back, not an error.
     async loadDomainColors() {
         const missing = this.structures.filter(s => !(s.pdbId in this.domainColorsByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
             try {
-                const chain = structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
                 const data = await fetchAnnotations(structure.pdbId, chain);
                 const domains = data.annotation?.domains || [];
                 const colorMap = {};
@@ -514,17 +759,13 @@ export class Viewer3D {
         }));
     }
 
-    // Fetches the real MobiDB sequence-based disorder prediction for every
-    // loaded structure that doesn't have one cached yet - same shape as
-    // loadMissenseScores. A structure with no resolvable UniProt accession
-    // or no MobiDB coverage correctly gets an empty map back, not an error.
     async loadDisorderScores() {
         const missing = this.structures.filter(s => !(s.pdbId in this.disorderScoresByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
             try {
-                const chain = structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
                 const data = await fetchDisorderPrediction(structure.pdbId, chain);
                 this.disorderScoresByPdbId[structure.pdbId] = data.disorder?.per_residue_score || {};
             } catch (err) {
@@ -534,9 +775,6 @@ export class Viewer3D {
         }));
     }
 
-    // Same colorfunc shape as _missenseColorPartFor (reuses its score->color
-    // gradient directly - both are a 0-1 "how much should you distrust this
-    // position" value), keyed by disorderScoresByPdbId instead.
     _disorderColorPartFor(structure) {
         const scores = this.disorderScoresByPdbId[structure.pdbId];
         if (!scores || Object.keys(scores).length === 0) {
@@ -550,13 +788,6 @@ export class Viewer3D {
         };
     }
 
-    // Fetches the real-time GNM flexibility prediction for every loaded
-    // structure that doesn't have one cached yet - no external API call
-    // (see fetchFlexibility/flexibility_calculator.py), just this
-    // structure's own already-downloaded coordinates, resolved via
-    // currentRunId the same way /api/pockets and friends do. A structure
-    // with too few CA-bearing residues to model correctly gets an empty
-    // map back, not an error.
     async loadFlexibilityScores() {
         const missing = this.structures.filter(s => !(s.pdbId in this.flexibilityScoresByPdbId));
         if (missing.length === 0) return;
@@ -577,9 +808,6 @@ export class Viewer3D {
         }));
     }
 
-    // Same colorfunc shape as _missenseColorPartFor (reuses its score->color
-    // gradient - both are a 0-1 per-residue value), keyed by
-    // flexibilityScoresByPdbId instead.
     _flexibilityColorPartFor(structure) {
         const scores = this.flexibilityScoresByPdbId[structure.pdbId];
         if (!scores || Object.keys(scores).length === 0) {
@@ -593,10 +821,6 @@ export class Viewer3D {
         };
     }
 
-    // Same colorfunc shape as _missenseColorPartFor, keyed by domain
-    // membership instead of a numeric score - residues outside any known
-    // domain fall back to the same neutral gray missense uses for
-    // "no data at this residue."
     _domainColorPartFor(structure) {
         const colors = this.domainColorsByPdbId[structure.pdbId];
         if (!colors || Object.keys(colors).length === 0) {
@@ -607,11 +831,6 @@ export class Viewer3D {
         };
     }
 
-    // Fetches the real PAE-derived rigid-domain split (/api/pae-domains,
-    // graph connectivity over the structure's own PAE matrix) for every
-    // AlphaFold-sourced structure that doesn't have a color map cached yet.
-    // Non-AlphaFold structures (no PAE data) and structures with no
-    // detected domain split correctly get an empty map back, not an error.
     async loadPaeDomainColors() {
         const missing = this.structures.filter(
             s => (s.pdbId || '').toUpperCase().startsWith('AF-') && !(s.pdbId in this.paeDomainColorsByPdbId)
@@ -635,8 +854,6 @@ export class Viewer3D {
         }));
     }
 
-    // Same colorfunc shape as _domainColorPartFor, keyed by
-    // paeDomainColorsByPdbId instead.
     _paeDomainsColorPartFor(structure) {
         const colors = this.paeDomainColorsByPdbId[structure.pdbId];
         if (!colors || Object.keys(colors).length === 0) {
@@ -647,9 +864,6 @@ export class Viewer3D {
         };
     }
 
-    // 3Dmol's own internal rAF-driven rotation - not a custom setInterval or
-    // animation loop, so this costs nothing beyond what 3Dmol already does
-    // per rendered frame.
     toggleSpin() {
         if (!this.viewer) return;
         this.isSpinning = !this.isSpinning;
@@ -659,10 +873,6 @@ export class Viewer3D {
         btn.classList.toggle('text-primary', this.isSpinning);
     }
 
-    // Only meaningful for a real 2-structure alignment (a currentRunId
-    // exists), not Discover-mode's single-structure view - see
-    // setupEventListeners' click handler above and _renderHUD, which calls
-    // this after every load so the button's enabled state stays in sync.
     _updateMorphButtonUI() {
         const btn = this.element?.querySelector('#btn-toggle-morph');
         if (!btn) return;
@@ -675,17 +885,11 @@ export class Viewer3D {
         const pdbBtn = this.element?.querySelector('#btn-download-pdb');
         const zipBtn = this.element?.querySelector('#btn-download-zip');
         const hasRun = Boolean(this.currentRunId);
-        if (pdbBtn) pdbBtn.disabled = !hasRun;
+        const hasSingle = Boolean(!hasRun && this.structures.length === 1 && this.structures[0]?.pdbId);
+        if (pdbBtn) pdbBtn.disabled = !(hasRun || hasSingle);
         if (zipBtn) zipBtn.disabled = !hasRun;
     }
 
-    // A genuinely new capability for this viewer: 3Dmol has no morph
-    // primitive between two independently-numbered structures, only
-    // multi-model frame playback (addModelsAsFrames/animate) - the backend
-    // does the actual interpolation (see rmsd_calculator.get_morph_frames),
-    // this just plays the resulting synthetic multi-model PDB. Replaces
-    // the current superposition view for the duration of the animation;
-    // stopMorph() restores it.
     async loadMorph(pdbIdA, pdbIdB, numFrames = 20) {
         if (!this.viewer || !this.currentRunId) return;
         try {
@@ -697,9 +901,6 @@ export class Viewer3D {
 
             this.viewer.clear();
             this.viewer.addModelsAsFrames(pdbData, "pdb");
-            // Frames are a CA-only trace (no bonding info a real backbone
-            // would have), so cartoon/stick styling can't apply here -
-            // sphere makes the frame-to-frame motion legible without it.
             this.viewer.setStyle({}, { sphere: { scale: 0.4, colorscheme: 'whiteCarbon' } });
             this.viewer.zoomTo();
             this.viewer.animate({ loop: "forward", interval: 80, reps: 0 });
@@ -715,7 +916,7 @@ export class Viewer3D {
         this.viewer.stopAnimate();
         this.isMorphing = false;
         this._updateMorphButtonUI();
-        this._reloadSuperpositionView();
+        void this._reloadSuperpositionView();
     }
 
     async _reloadSuperpositionView() {
@@ -727,9 +928,7 @@ export class Viewer3D {
 
             this.viewer.clear();
             this.viewer.addModel(pdbData, "pdb");
-            this.structures.forEach(s => {
-                this.viewer.setStyle(this._selectorFor(s), this._styleFor(s));
-            });
+            this._applyAllLoadedStyles();
             this.viewer.zoomTo();
             this.viewer.render();
         } catch (err) {
@@ -739,13 +938,24 @@ export class Viewer3D {
 
     setCameraPreset(preset) {
         if (!this.viewer) return;
+        if (this._initialCameraView && typeof this.viewer.setView === 'function') {
+            this.viewer.setView(this._initialCameraView);
+        }
         switch (preset) {
             case 'front':
                 this.viewer.zoomTo();
                 break;
+            case 'back':
+                this.viewer.zoomTo();
+                this.viewer.rotate(180, 'y');
+                break;
             case 'top':
                 this.viewer.zoomTo();
                 this.viewer.rotate(90, 'x');
+                break;
+            case 'bottom':
+                this.viewer.zoomTo();
+                this.viewer.rotate(-90, 'x');
                 break;
             case 'side':
                 this.viewer.zoomTo();
@@ -759,17 +969,37 @@ export class Viewer3D {
         this.viewer.render();
     }
 
-    downloadScreenshot() {
+    downloadScreenshot(scaleFactor = 1) {
         if (!this.viewer) return;
+        const container = this.element?.querySelector('#viewer-canvas-3dmol');
+        let prevWidth = null;
+        let prevHeight = null;
+        if (scaleFactor > 1 && container && container.clientWidth > 0 && container.clientHeight > 0) {
+            prevWidth = container.style.width;
+            prevHeight = container.style.height;
+            container.style.width = `${container.clientWidth * scaleFactor}px`;
+            container.style.height = `${container.clientHeight * scaleFactor}px`;
+            this.viewer.resize?.();
+        }
+
         this.viewer.render();
         const dataUri = this.viewer.pngURI();
+
+        if (scaleFactor > 1 && container && prevWidth !== null) {
+            container.style.width = prevWidth;
+            container.style.height = prevHeight;
+            this.viewer.resize?.();
+            this.viewer.render();
+        }
+
         const pdbIdPart = (this.structures.length > 0
             ? this.structures.map(s => s.pdbId).join('_')
             : 'structure'
         ).replace(/[^A-Za-z0-9_.-]/g, '_');
+        const suffix = scaleFactor > 1 ? `_${scaleFactor}x` : '';
         const a = document.createElement('a');
         a.href = dataUri;
-        a.download = `structscope_${pdbIdPart}.png`;
+        a.download = `structscope_${pdbIdPart}${suffix}.png`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -789,31 +1019,21 @@ export class Viewer3D {
             pdbId,
             mustangChain: String.fromCodePoint(65 + i),
             sourceChain: chainSelections?.[pdbId] || '?',
-            color: colorForIndex(i)
+            color: colorForIndex(i),
         }));
     }
 
-    // Central style builder every load/reset/ghost call site routes
-    // through, instead of the old scattered hardcoded {cartoon: {...}}
-    // literals - so switching representation or color scheme at any time
-    // correctly re-applies to whatever's currently loaded.
     _sizeParamsFor(rep) {
         switch (rep) {
             case 'stick': return { radius: 0.25 };
             case 'sphere': return { scale: 0.3 };
             case 'line': return { linewidth: 2 };
+            case 'cross': return { linewidth: 2, radius: 0.45 };
             case 'cartoon':
             default: return {};
         }
     }
 
-    // AlphaFold writes pLDDT on a 0-100 scale, ESM Atlas as a 0-1 fraction -
-    // rather than assuming either, this reads the real min/max B-factor
-    // already present on the loaded model's atoms for each structure, so
-    // the color gradient is correct regardless of which convention the
-    // file used. Falls back to plain identity color when there's no model
-    // yet or no numeric B-factors (e.g. a non-pLDDT structure mixed into
-    // the same alignment).
     _plddtColorPartFor(structure) {
         if (!this._isPlddtStructure(structure.pdbId)) {
             return { color: structure.color };
@@ -830,11 +1050,17 @@ export class Viewer3D {
         return { colorscheme: { prop: 'b', gradient: 'roygb', min, max } };
     }
 
-    // Green (tolerant/benign, low pathogenicity) -> red (intolerant/likely
-    // pathogenic, high pathogenicity), a linear interpolation the same way
-    // pLDDT's gradient is a built-in 3Dmol one - AlphaMissense scores have
-    // no equivalent built-in 3Dmol colorscheme name, so this is computed
-    // directly instead of going through `colorscheme`.
+    _bfactorColorPartFor(structure) {
+        const model = this.viewer?.getModel();
+        if (!model) return { colorscheme: { prop: 'b', gradient: 'rwb', min: 10, max: 60 } };
+        const atoms = model.selectedAtoms(this._selectorFor(structure));
+        const values = atoms.map(a => a.b).filter(v => typeof v === 'number');
+        if (values.length === 0) return { color: structure.color };
+        const min = Math.min(...values);
+        const max = Math.max(min + 1, Math.max(...values));
+        return { colorscheme: { prop: 'b', gradient: 'rwb', min, max } };
+    }
+
     _missenseColorForScore(score) {
         const t = Math.max(0, Math.min(1, score));
         const from = { r: 0x22, g: 0xC5, b: 0x5E };
@@ -845,11 +1071,6 @@ export class Viewer3D {
             .join('')}`;
     }
 
-    // Unlike pLDDT (already on every atom as B-factor), AlphaMissense
-    // scores are a separate per-residue lookup fetched into
-    // missenseScoresByPdbId (see loadMissenseScores) - `colorfunc` lets
-    // 3Dmol color each atom from that lookup directly, no need to write a
-    // synthetic per-atom property first.
     _missenseColorPartFor(structure) {
         const scores = this.missenseScoresByPdbId[structure.pdbId];
         if (!scores || Object.keys(scores).length === 0) {
@@ -869,6 +1090,14 @@ export class Viewer3D {
                 return { colorscheme: 'ssPyMOL' };
             case 'spectrum':
                 return { colorscheme: 'spectrum' };
+            case 'element':
+                return { colorscheme: 'Jmol' };
+            case 'hydrophobicity':
+                return { colorfunc: (atom) => getResidueHydrophobicityColor(atom.resn) };
+            case 'charge':
+                return { colorfunc: (atom) => getResidueChargeColor(atom.resn) };
+            case 'bfactor':
+                return this._bfactorColorPartFor(structure);
             case 'confidence':
                 return this._plddtColorPartFor(structure);
             case 'missense':
@@ -887,10 +1116,6 @@ export class Viewer3D {
         }
     }
 
-    // Blends a hex color toward the background color by fraction t (0 =
-    // unchanged, 1 = fully background) - used as a ghosting fallback for
-    // the `line` representation, whose WebGL line primitives may not
-    // support `opacity` the same way mesh-based representations do.
     _dimColor(hex, t) {
         const bg = { r: 0x05, g: 0x06, b: 0x08 };
         const n = Number.parseInt(hex.replace('#', ''), 16);
@@ -904,19 +1129,162 @@ export class Viewer3D {
     }
 
     _styleFor(structure, { opacity = 0.85 } = {}) {
+        if (this.fastBackboneMode) {
+            const colorPart = this._colorPartFor(structure);
+            return { cartoon: { ...colorPart, opacity, style: 'trace', thickness: 0.3 } };
+        }
         const rep = this.currentStyle;
         let colorPart = this._colorPartFor(structure);
-        if (rep === 'line' && opacity < 0.85 && colorPart.color) {
+        if ((rep === 'line' || rep === 'cross') && opacity < 0.85 && colorPart.color) {
             colorPart = { color: this._dimColor(colorPart.color, 1 - opacity / 0.85) };
         }
+        if (rep === 'ballstick') {
+            return {
+                stick: { ...colorPart, opacity, radius: 0.16 },
+                sphere: { ...colorPart, opacity, scale: 0.26 },
+            };
+        }
         return { [rep]: { ...colorPart, opacity, ...this._sizeParamsFor(rep) } };
+    }
+
+    _setLoadingOverlay(isVisible, text = 'Loading 3D coordinates…') {
+        const overlay = this.element?.querySelector('#viewer-loading-overlay');
+        const label = this.element?.querySelector('#viewer-loading-text');
+        if (label) label.textContent = text;
+        if (overlay) {
+            overlay.classList.toggle('hidden', !isVisible);
+            overlay.classList.toggle('flex', isVisible);
+        }
+    }
+
+    _showErrorBanner(message, onRetry) {
+        const banner = this.element?.querySelector('#viewer-error-banner');
+        const textEl = this.element?.querySelector('#viewer-error-text');
+        const retryBtn = this.element?.querySelector('#viewer-retry-btn');
+        if (!banner) return;
+        if (textEl) textEl.textContent = message;
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+        if (retryBtn) {
+            const freshBtn = retryBtn.cloneNode(true);
+            retryBtn.replaceWith(freshBtn);
+            freshBtn.addEventListener('click', () => {
+                this._hideErrorBanner();
+                if (onRetry) onRetry();
+            });
+        }
+    }
+
+    _hideErrorBanner() {
+        const banner = this.element?.querySelector('#viewer-error-banner');
+        if (banner) {
+            banner.classList.add('hidden');
+            banner.classList.remove('flex');
+        }
+    }
+
+    _inspectLoadedModelMetrics() {
+        this.loadedAtomCount = 0;
+        this.loadedResidueCount = 0;
+        this.singleModelChains = [];
+        const model = this.viewer?.getModel?.();
+        if (!model || typeof model.selectedAtoms !== 'function') return;
+
+        const atoms = model.selectedAtoms({}) || [];
+        this.loadedAtomCount = atoms.length;
+        const resSet = new Set();
+        const chainSet = new Set();
+        atoms.forEach(a => {
+            if (a.chain) chainSet.add(a.chain);
+            if (!a.hetflag) resSet.add(`${a.chain || ''}:${a.resi}`);
+        });
+        this.loadedResidueCount = resSet.size;
+        this.singleModelChains = [...chainSet];
+
+        if (this.loadedAtomCount > MEGA_STRUCTURE_ATOM_THRESHOLD && !this.fastBackboneMode) {
+            this.fastBackboneMode = true;
+            const chk = this.element?.querySelector('#chk-fast-backbone');
+            if (chk) chk.checked = true;
+            showToast(`Mega-structure loaded (${this.loadedAtomCount.toLocaleString('en-US')} atoms). Enabled Fast Backbone Trace for smooth 3D rotation.`, 'info');
+        }
+    }
+
+    _applyAllLoadedStyles({ opacity = 0.85 } = {}) {
+        if (!this.viewer) return;
+        const isSingleMode = !this.currentRunId && this.structures.length === 1 && this.structures[0]?.mustangChain === null;
+
+        if (isSingleMode) {
+            const single = this.structures[0];
+            this.viewer.setStyle({}, this._styleFor(single, { opacity }));
+
+            if (this.singleModelChains.length > 1 && this.currentColorScheme === 'chain') {
+                this.singleModelChains.forEach((chainId, idx) => {
+                    if (this.hiddenKeys.has(`chain:${chainId}`)) {
+                        this.viewer.setStyle({ chain: chainId }, {});
+                    } else {
+                        const pseudo = { ...single, color: colorForIndex(idx) };
+                        this.viewer.setStyle({ chain: chainId }, this._styleFor(pseudo, { opacity }));
+                    }
+                });
+            } else if (this.singleModelChains.length >= 1) {
+                this.singleModelChains.forEach((chainId) => {
+                    if (this.hiddenKeys.has(`chain:${chainId}`)) {
+                        this.viewer.setStyle({ chain: chainId }, {});
+                    }
+                });
+            }
+
+            this._overlayHetatmsAndFallback();
+            return;
+        }
+
+        this.structures.forEach(s => {
+            const key = `struct:${s.pdbId}:${s.mustangChain}`;
+            if (this.hiddenKeys.has(key)) {
+                this.viewer.setStyle(this._selectorFor(s), {});
+            } else {
+                this.viewer.setStyle(this._selectorFor(s), this._styleFor(s, { opacity }));
+            }
+        });
+    }
+
+    _overlayHetatmsAndFallback() {
+        if (!this.viewer || typeof this.viewer.addStyle !== 'function') return;
+
+        const model = this.viewer.getModel?.();
+        if (model && typeof model.selectedAtoms === 'function' && this.currentStyle === 'cartoon') {
+            const allAtoms = model.selectedAtoms({}) || [];
+            const backboneAtoms = model.selectedAtoms({ atom: ['CA', 'P', "C4'"] }) || [];
+            if (allAtoms.length > 0 && backboneAtoms.length === 0) {
+                this.viewer.addStyle({}, { stick: { radius: 0.22, colorscheme: 'Jmol' } });
+            }
+        }
+
+        if (this.showHetatms) {
+            this.viewer.addStyle(
+                { hetflag: true, not: { resn: 'HOH' } },
+                { stick: { radius: 0.24, colorscheme: 'Jmol' } }
+            );
+        } else {
+            this.viewer.setStyle({ hetflag: true, not: { resn: 'HOH' } }, {});
+        }
+
+        if (this.showWaters) {
+            this.viewer.addStyle(
+                { resn: 'HOH' },
+                { sphere: { scale: 0.22, color: '#38BDF8', opacity: 0.65 } }
+            );
+        }
     }
 
     _renderEmptyHUD() {
         const legend = this.element.querySelector('#hud-structure-legend');
         const rmsdBox = this.element.querySelector('#hud-rmsd-container');
+        const heading = this.element.querySelector('#viewer-title-heading');
+        if (heading) heading.textContent = '3D Molecular Viewer';
         this._updateMorphButtonUI();
         this._updateDownloadButtonsUI();
+        this._refreshColorLegend();
         if (legend) legend.innerHTML = `<span class="font-label-sm text-label-sm text-muted font-mono">No structures loaded</span>`;
         if (rmsdBox) rmsdBox.innerHTML = `
             <span class="font-label-sm text-label-sm text-secondary uppercase">Global RMSD</span>
@@ -927,15 +1295,29 @@ export class Viewer3D {
     _renderHUD() {
         const legend = this.element.querySelector('#hud-structure-legend');
         const rmsdBox = this.element.querySelector('#hud-rmsd-container');
+        const heading = this.element.querySelector('#viewer-title-heading');
+        if (heading) heading.textContent = 'Superposition Viewer';
         this._updateMorphButtonUI();
         this._updateDownloadButtonsUI();
+        this._refreshColorLegend();
 
-        legend.innerHTML = this.structures.map(s => `
-            <div class="flex items-center gap-2">
-                <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${s.color};"></div>
-                <span class="font-label-sm text-label-sm text-primary font-mono truncate">${s.pdbId} (Chain ${s.sourceChain})</span>
+        legend.innerHTML = this.structures.map(s => {
+            const key = `struct:${s.pdbId}:${s.mustangChain}`;
+            const hidden = this.hiddenKeys.has(key);
+            return `
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0 ${hidden ? 'opacity-40' : ''}">
+                    <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${s.color};"></div>
+                    <span class="font-label-sm text-label-sm text-primary font-mono truncate">${escapeHtml(s.pdbId)} (Chain ${escapeHtml(s.sourceChain)})</span>
+                </div>
+                <button type="button" data-toggle-vis="${escapeHtml(key)}" class="hud-vis-toggle text-secondary hover:text-primary shrink-0" title="${hidden ? 'Show structure' : 'Hide structure'}" aria-label="Toggle visibility for ${escapeHtml(s.pdbId)}">
+                    <span class="material-symbols-outlined text-[14px]">${hidden ? 'visibility_off' : 'visibility'}</span>
+                </button>
             </div>
-        `).join('');
+        `;
+        }).join('');
+
+        this._wireHudVisibilityButtons(legend);
 
         if (this.structures.length <= 2 || !this.rmsdDf) {
             const rmsdValue = this._meanRmsd();
@@ -946,20 +1328,39 @@ export class Viewer3D {
             return;
         }
 
-        // N>2: show every pairwise value from the full RMSD matrix rather
-        // than collapsing to one number.
         const pairs = this._pairwiseRmsdRows();
         rmsdBox.innerHTML = `
             <span class="font-label-sm text-label-sm text-secondary uppercase mb-1">Pairwise RMSD</span>
             <div class="flex flex-col gap-1 items-end">
                 ${pairs.map(p => `
                     <div class="flex items-center gap-2 text-body-sm">
-                        <span class="text-secondary">${p.a} &harr; ${p.b}</span>
+                        <span class="text-secondary">${escapeHtml(p.a)} &harr; ${escapeHtml(p.b)}</span>
                         <span class="text-success font-semibold">${p.value.toFixed(2)} Å</span>
                     </div>
                 `).join('')}
             </div>
         `;
+    }
+
+    _wireHudVisibilityButtons(legendContainer) {
+        legendContainer?.querySelectorAll('.hud-vis-toggle').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.toggleVis;
+                if (!key) return;
+                if (this.hiddenKeys.has(key)) {
+                    this.hiddenKeys.delete(key);
+                } else {
+                    this.hiddenKeys.add(key);
+                }
+                this._applyAllLoadedStyles();
+                this.viewer?.render();
+                if (this.currentRunId) {
+                    this._renderHUD();
+                } else if (this.structures[0]) {
+                    this._renderSingleStructureHUD(this.structures[0].pdbId);
+                }
+            });
+        });
     }
 
     _pairwiseRmsdRows() {
@@ -986,90 +1387,206 @@ export class Viewer3D {
             this.init3Dmol();
         }
 
+        this._hideErrorBanner();
+        this.exitStoryTour(false);
+        this._hideInspectorOverlay();
+        this.hiddenKeys.clear();
         this.currentRunId = runId;
         this.structures = this._buildStructures(pdbIds, chainSelections);
         this.rmsdDf = rmsdDf || null;
 
         this.element.querySelector("#ambient-placeholder").style.display = "none";
-        this._renderHUD();
+        this._setLoadingOverlay(true, 'Loading superimposed 3D alignment…');
 
         try {
             const response = await fetch(getAlignmentPdbUrl(runId));
             if (!response.ok) {
-                throw new Error(`Failed to fetch alignment PDB: ${response.statusText}`);
+                throw new Error(`Failed to fetch alignment PDB (${response.status})`);
             }
             const pdbData = await response.text();
+            if (!this.viewer) return;
 
             this.viewer.clear();
             this.viewer.addModel(pdbData, "pdb");
-
-            this.structures.forEach(s => {
-                this.viewer.setStyle(this._selectorFor(s), this._styleFor(s));
-            });
+            this._inspectLoadedModelMetrics();
+            this._applyAllLoadedStyles();
 
             this._wireClickHandler();
             this.viewer.zoomTo();
+            this._initialCameraView = this.viewer.getView?.() || null;
             this.viewer.render();
             this.isSurfaceVisible = false;
+            this._renderHUD();
             this._updateColorSchemePopoverUI();
         } catch (err) {
             console.error("Error loading superposition coordinate data:", err);
+            this._showErrorBanner(
+                `Could not load superimposed 3D coordinates (${err.message}).`,
+                () => { void this.loadSuperposition(runId, pdbIds, chainSelections, rmsdDf); }
+            );
+        } finally {
+            this._setLoadingOverlay(false);
         }
     }
 
-    // Discover mode's query structure: a raw, non-aligned single structure -
-    // no Mustang chain re-lettering exists for it, so (unlike
-    // loadSuperposition, which styles one lettered chain per structure)
-    // this styles every chain in the file with one color, and there is no
-    // RMSD to report. mustangChain is null on the single structures-entry
-    // since there's no aligned-chain concept to map residues into (residue
-    // highlighting isn't wired up for this mode).
-    async loadSingleStructure(pdbId) {
+    async loadSingleStructure(pdbId, selectedChain = null) {
         if (!this.viewer) {
             this.init3Dmol();
         }
 
+        this._hideErrorBanner();
+        this._hideInspectorOverlay();
+        this.hiddenKeys.clear();
         this.currentRunId = null;
-        this.structures = [{ pdbId, mustangChain: null, sourceChain: null, color: colorForIndex(0) }];
+        this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
         this.rmsdDf = null;
 
         this.element.querySelector("#ambient-placeholder").style.display = "none";
-        this._renderSingleStructureHUD(pdbId);
+        this._setLoadingOverlay(true, `Loading ${pdbId} in 3D…`);
 
         try {
-            const response = await fetch(getStructureFileUrl(pdbId));
+            const response = await fetch(getStructureFileUrl(pdbId, undefined, true));
             if (!response.ok) {
-                throw new Error(`Failed to fetch structure file: ${response.statusText}`);
+                throw new Error(`Structure ${pdbId} unavailable (${response.status})`);
             }
             const pdbData = await response.text();
+            if (!pdbData || !pdbData.trim()) {
+                throw new Error(`Empty structure coordinate file returned for ${pdbId}`);
+            }
+            if (!this.viewer) return;
 
             this.viewer.clear();
-            // /api/structure-file serves whatever raw format the structure
-            // was actually downloaded in - AlphaFold DB (and SWISS-MODEL)
-            // structures are real mmCIF ("data_..." header), not PDB, unlike
-            // loadSuperposition's alignment.pdb (always Mustang's own PDB
-            // output, hardcoded "pdb" below is correct there). Sniffing the
-            // content here avoids silently feeding mmCIF into 3Dmol's PDB
-            // parser, which adds zero atoms with no error - a blank viewer,
-            // not a crash.
             const format = pdbData.trimStart().startsWith('data_') ? 'cif' : 'pdb';
             this.viewer.addModel(pdbData, format);
-            this.viewer.setStyle({}, this._styleFor(this.structures[0]));
+            this._inspectLoadedModelMetrics();
+            this._applyAllLoadedStyles();
 
             this._wireClickHandler();
-            this.viewer.zoomTo();
+            if (selectedChain && this.singleModelChains.includes(selectedChain)) {
+                this.viewer.zoomTo({ chain: selectedChain });
+            } else {
+                this.viewer.zoomTo();
+            }
+            this._initialCameraView = this.viewer.getView?.() || null;
             this.viewer.render();
             this.isSurfaceVisible = false;
+            this._renderSingleStructureHUD(pdbId);
             this._updateColorSchemePopoverUI();
         } catch (err) {
             console.error("Error loading single structure:", err);
+            this._showErrorBanner(
+                `Could not render ${pdbId} in 3D (${err.message}).`,
+                () => { void this.loadSingleStructure(pdbId, selectedChain); }
+            );
+        } finally {
+            this._setLoadingOverlay(false);
         }
     }
 
-    // (Re-)registered after every addModel/clear() call, not just once in
-    // init3Dmol() - a fresh model can drop clickable bindings set on the
-    // previous one. Branches on interactionMode rather than needing two
-    // separate click handlers.
+    focusSingleChain(chainId) {
+        if (!this.viewer || this.currentRunId || this.structures.length !== 1) return;
+        this.structures[0].sourceChain = chainId;
+        if (chainId && this.singleModelChains.includes(chainId)) {
+            this.viewer.zoomTo({ chain: chainId });
+        } else {
+            this.viewer.zoomTo();
+        }
+        this.viewer.render();
+        this._renderSingleStructureHUD(this.structures[0].pdbId);
+    }
+
+    async playStoryTour(tour) {
+        if (!tour || !tour.pdbId) return;
+        this.activeTour = tour;
+        this.activeTourStep = 0;
+        await this.loadSingleStructure(tour.pdbId);
+        this._applyTourStep(0);
+    }
+
+    _applyTourStep(stepIndex) {
+        if (!this.activeTour) return;
+        this.activeTourStep = stepIndex;
+        this._renderTourOverlay();
+        const chapter = this.activeTour.chapters[stepIndex];
+        if (!chapter?.cameraAction || !this.viewer) return;
+
+        const act = chapter.cameraAction;
+        if (act.style) {
+            this.currentStyle = act.style;
+            this._updateStylePickerUI();
+        }
+        if (act.colorScheme) {
+            this.currentColorScheme = act.colorScheme;
+            this._updateColorSchemePopoverUI();
+        }
+        if (typeof act.showHetatms === 'boolean') {
+            this.showHetatms = act.showHetatms;
+        }
+
+        const baseOpacity = typeof act.ghostOpacity === 'number' ? act.ghostOpacity : 0.85;
+        this._applyAllLoadedStyles({ opacity: baseOpacity });
+
+        if (act.surface) {
+            this.toggleSurface(true);
+        } else if (this.isSurfaceVisible) {
+            this.toggleSurface(false);
+        }
+
+        if (act.focusHetatm) {
+            const model = this.viewer.getModel?.();
+            const hetAtoms = model?.selectedAtoms?.({ resn: act.focusHetatm }) || [];
+            const sel = hetAtoms.length > 0
+                ? { resn: act.focusHetatm }
+                : (act.fallbackResi ? { chain: act.chain, resi: act.fallbackResi } : {});
+            if (this.viewer.addStyle) {
+                this.viewer.addStyle(sel, {
+                    stick: { color: HIGHLIGHT_COLOR, radius: 0.38 },
+                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.45 },
+                });
+            }
+            this.viewer.zoomTo(sel);
+        } else if (act.focusResi) {
+            const sel = act.chain ? { chain: act.chain, resi: act.focusResi } : { resi: act.focusResi };
+            if (this.viewer.addStyle) {
+                this.viewer.addStyle(sel, {
+                    stick: { color: HIGHLIGHT_COLOR, radius: 0.42 },
+                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.55 },
+                    cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 },
+                });
+            }
+            this.viewer.zoomTo(sel);
+        } else if (act.zoomAll) {
+            this.viewer.zoomTo();
+        }
+        this.viewer.render();
+    }
+
+    _renderTourOverlay() {
+        const slot = this.element?.querySelector('#hud-story-tour');
+        if (!slot || !this.activeTour) return;
+        this._hideInspectorOverlay();
+        renderStoryTourOverlay(slot, {
+            tour: this.activeTour,
+            chapterIndex: this.activeTourStep,
+            onStepChange: (nextIdx) => this._applyTourStep(nextIdx),
+            onExit: () => this.exitStoryTour(true),
+        });
+    }
+
+    exitStoryTour(restoreDefaultView = true) {
+        this.activeTour = null;
+        this.activeTourStep = 0;
+        const slot = this.element?.querySelector('#hud-story-tour');
+        if (slot) {
+            slot.classList.add('hidden');
+            slot.innerHTML = '';
+        }
+        if (restoreDefaultView && this.viewer && this.structures.length > 0) {
+            if (this.isSurfaceVisible) this.toggleSurface(false);
+            this.resetCartoonStyles();
+        }
+    }
+
     _wireClickHandler() {
         if (!this.viewer) return;
         this.viewer.setClickable({}, true, (atom) => {
@@ -1084,68 +1601,102 @@ export class Viewer3D {
     _renderSingleStructureHUD(pdbId) {
         const legend = this.element.querySelector('#hud-structure-legend');
         const rmsdBox = this.element.querySelector('#hud-rmsd-container');
-        if (legend) legend.innerHTML = `
-            <div class="flex items-center gap-2">
-                <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${colorForIndex(0)};"></div>
-                <span class="font-label-sm text-label-sm text-primary font-mono truncate">${pdbId}</span>
-            </div>
-        `;
-        if (rmsdBox) rmsdBox.innerHTML = `
-            <span class="font-label-sm text-label-sm text-secondary uppercase">Single Structure</span>
-        `;
+        const heading = this.element.querySelector('#viewer-title-heading');
+        if (heading) heading.textContent = '3D Structure Inspector';
+
+        if (legend) {
+            if (this.singleModelChains.length > 1) {
+                legend.innerHTML = `
+                    <span class="font-mono text-[10px] text-secondary uppercase tracking-wider">${escapeHtml(pdbId)} · ${this.singleModelChains.length} Chains</span>
+                    ${this.singleModelChains.map((ch, idx) => {
+                        const key = `chain:${ch}`;
+                        const hidden = this.hiddenKeys.has(key);
+                        return `
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 ${hidden ? 'opacity-40' : ''}">
+                                <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${colorForIndex(idx)};"></div>
+                                <span class="font-label-sm text-label-sm text-primary font-mono">Chain ${escapeHtml(ch)}</span>
+                            </div>
+                            <button type="button" data-toggle-vis="${escapeHtml(key)}" class="hud-vis-toggle text-secondary hover:text-primary shrink-0" title="${hidden ? 'Show chain' : 'Hide chain'}" aria-label="Toggle Chain ${escapeHtml(ch)}">
+                                <span class="material-symbols-outlined text-[14px]">${hidden ? 'visibility_off' : 'visibility'}</span>
+                            </button>
+                        </div>
+                        `;
+                    }).join('')}
+                `;
+                this._wireHudVisibilityButtons(legend);
+            } else {
+                const chainSuffix = this.structures[0]?.sourceChain ? ` (Chain ${escapeHtml(this.structures[0].sourceChain)})` : '';
+                legend.innerHTML = `
+                    <div class="flex items-center gap-2">
+                        <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${colorForIndex(0)};"></div>
+                        <span class="font-label-sm text-label-sm text-primary font-mono truncate">${escapeHtml(pdbId)}${chainSuffix}</span>
+                    </div>
+                `;
+            }
+        }
+        if (rmsdBox) {
+            const sub = this.loadedResidueCount > 0 ? `<span class="font-mono text-[10px] text-muted">${this.loadedResidueCount.toLocaleString('en-US')} residues</span>` : '';
+            rmsdBox.innerHTML = `
+                <span class="font-label-sm text-label-sm text-accent uppercase">Single Structure</span>
+                ${sub}
+            `;
+        }
         this._updateMorphButtonUI();
+        this._updateDownloadButtonsUI();
+        this._refreshColorLegend();
     }
 
-    // AlphaFold ("AF-") and ESM Atlas ("ESM-") structures encode per-residue
-    // pLDDT confidence in the B-factor column - mirrors the backend's own
-    // is_plddt_model check (pdb_manager.py). Mustang's alignment output
-    // preserves B-factor unmodified (confirmed by reading Mustang's own
-    // source), so the loaded model already carries real pLDDT values with
-    // no extra backend plumbing needed.
     _isPlddtStructure(pdbId) {
         const upper = (pdbId || '').toUpperCase();
-        return upper.startsWith('AF-') || upper.startsWith('ESM-');
+        return upper.startsWith('AF-') || upper.startsWith('ESM-') || upper.startsWith('PRED-');
     }
 
     hasPlddtStructures() {
         return this.structures.some(s => this._isPlddtStructure(s.pdbId));
     }
 
-    // PAE only exists for AlphaFold-sourced structures specifically (not
-    // ESM Atlas) - see AnnotationAggregator.fetch_predicted_aligned_error's
-    // own gating.
     hasAlphaFoldStructures() {
         return this.structures.some(s => (s.pdbId || '').toUpperCase().startsWith('AF-'));
     }
 
-    // A structure with no mustangChain (a single, non-aligned structure -
-    // see loadSingleStructure) has no per-structure chain lettering to
-    // select by, so it's styled as the whole model instead.
     _selectorFor(structure) {
         return structure.mustangChain ? { chain: structure.mustangChain } : {};
     }
 
-    // Ligand atoms are never present in the aligned structure (Mustang only
-    // aligns protein backbones — HETATM/ligand records are stripped during
-    // cleaning), so there is nothing to select/style for the ligand itself.
-    // Each contact's `aligned_resi` (a raw->aligned residue-number remap
-    // computed server-side, since the aligned structure's chains are
-    // renumbered from 1) is used instead of its raw PDB `resi` so the
-    // highlighted atoms actually exist in the loaded model.
     showLigandBindingSite(structureIndex, ligandId, interactions, colorMode = 'default') {
         if (!this.viewer) return;
 
-        // Ghost every structure first.
-        this.structures.forEach(s => {
-            this.viewer.setStyle(this._selectorFor(s), this._styleFor(s, { opacity: 0.3 }));
-        });
+        this._applyAllLoadedStyles({ opacity: 0.3 });
 
         const target = this.structures[structureIndex];
-        const mustangChain = target ? target.mustangChain : 'A';
+        const isSingleMode = Boolean(!this.currentRunId && this.structures.length === 1 && this.structures[0]?.mustangChain === null);
+        const targetChain = target ? target.mustangChain : 'A';
+
+        const focusResidues = [];
+        const focusSelections = [];
+
+        if (isSingleMode && ligandId) {
+            const parts = String(ligandId).split('_');
+            const ligResn = parts[0];
+            const ligChain = parts[1];
+            const ligResi = Number.parseInt(parts[2], 10);
+            const ligSel = !Number.isNaN(ligResi) && ligChain
+                ? { resn: ligResn, chain: ligChain, resi: ligResi }
+                : { resn: ligResn, hetflag: true };
+            if (this.viewer.addStyle) {
+                this.viewer.addStyle(ligSel, {
+                    stick: { color: HIGHLIGHT_COLOR, radius: 0.36 },
+                    sphere: { color: HIGHLIGHT_COLOR, scale: 0.42 },
+                });
+            }
+            focusSelections.push(ligSel);
+        }
 
         (interactions || []).forEach(item => {
-            const resi = item.aligned_resi;
+            const resi = isSingleMode ? (item.aligned_resi ?? item.resi) : item.aligned_resi;
             if (resi === null || resi === undefined) return;
+            const chain = isSingleMode ? (item.chain || target?.sourceChain || undefined) : targetChain;
 
             let stickColor = target ? target.color : '#8B5CF6';
             let cartoonColor = target ? target.color : '#8B5CF6';
@@ -1158,21 +1709,24 @@ export class Viewer3D {
                 cartoonColor = stickColor;
             }
 
-            this.viewer.addStyle({chain: mustangChain, resi: resi}, {
+            const sel = chain ? { chain, resi } : { resi };
+            this.viewer.addStyle(sel, {
                 stick: { color: stickColor, radius: 0.3 },
-                cartoon: { color: cartoonColor, opacity: 1.0 }
+                cartoon: { color: cartoonColor, opacity: 1.0 },
             });
+            focusResidues.push(resi);
+            focusSelections.push(sel);
         });
 
-        const alignedResidues = (interactions || [])
-            .map(i => i.aligned_resi)
-            .filter(r => r !== null && r !== undefined);
-
-        if (alignedResidues.length > 0) {
-            this.viewer.zoomTo({chain: mustangChain, resi: alignedResidues});
+        if (!isSingleMode) {
+            if (focusResidues.length > 0) {
+                this.viewer.zoomTo({ chain: targetChain, resi: focusResidues });
+            } else {
+                this.viewer.zoomTo();
+            }
+        } else if (focusSelections.length > 0) {
+            this.viewer.zoomTo({ or: focusSelections });
         } else {
-            // No contact could be mapped into the aligned structure - avoid
-            // zoomTo() on a bogus/empty selection blanking the viewport.
             this.viewer.zoomTo();
         }
         this.viewer.render();
@@ -1181,29 +1735,24 @@ export class Viewer3D {
     highlightResidue(structureIndex, chain, resi, alignedResi) {
         if (!this.viewer) return;
 
-        // Reset all base styles to ghost
-        this.structures.forEach(s => {
-            this.viewer.setStyle(this._selectorFor(s), this._styleFor(s, { opacity: 0.35 }));
-        });
+        this._applyAllLoadedStyles({ opacity: 0.35 });
 
-        if (alignedResi === null || alignedResi === undefined) {
-            // No known mapping into the aligned structure (e.g. this residue
-            // was filtered out during cleaning) - nothing to select; avoid
-            // zoomTo() on a bogus selection blanking the viewport.
+        const target = this.structures[structureIndex];
+        const isSingleMode = Boolean(!this.currentRunId && this.structures.length === 1 && this.structures[0]?.mustangChain === null);
+        const effectiveResi = isSingleMode ? (alignedResi ?? resi) : alignedResi;
+
+        if (effectiveResi === null || effectiveResi === undefined) {
             this.viewer.zoomTo();
             this.viewer.render();
             return;
         }
 
-        const target = this.structures[structureIndex];
-        const mustangChain = target ? target.mustangChain : chain;
-
-        // Selection highlight uses the shared amber "tertiary" semantic
-        const selection = {chain: mustangChain, resi: alignedResi};
+        const effectiveChain = isSingleMode ? chain : (target ? target.mustangChain : chain);
+        const selection = effectiveChain ? { chain: effectiveChain, resi: effectiveResi } : { resi: effectiveResi };
         this.viewer.addStyle(selection, {
-            stick: {color: HIGHLIGHT_COLOR, radius: 0.45},
-            sphere: {color: HIGHLIGHT_COLOR, scale: 1.3},
-            cartoon: {color: HIGHLIGHT_COLOR, opacity: 1.0}
+            stick: { color: HIGHLIGHT_COLOR, radius: 0.45 },
+            sphere: { color: HIGHLIGHT_COLOR, scale: 1.3 },
+            cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 },
         });
 
         this.viewer.zoomTo(selection);
@@ -1211,22 +1760,9 @@ export class Viewer3D {
     }
 
     highlightResidues(chainMapping) {
-        // Highlights every residue in a {chain_id: [residue_numbers]} map at
-        // once (e.g. every motif match across all structures), unlike
-        // highlightResidue() above which only ever selects one residue in
-        // one structure at a time. Ghosts once, then adds a style per match,
-        // so the whole set stays visible together rather than each call
-        // re-ghosting and wiping out the previous match's highlight.
         if (!this.viewer) return;
 
-        // _selectorFor(), not a bare {chain: s.mustangChain} - a Discover-
-        // mode single structure has mustangChain: null (no Mustang re-
-        // lettering to key off of), and 3Dmol's selection syntax needs an
-        // empty selector ({}, "everything") there rather than a literal
-        // null chain value, which wouldn't reliably match anything.
-        this.structures.forEach(s => {
-            this.viewer.setStyle(this._selectorFor(s), this._styleFor(s, { opacity: 0.35 }));
-        });
+        this._applyAllLoadedStyles({ opacity: 0.35 });
 
         const selections = [];
         Object.entries(chainMapping || {}).forEach(([chain, residues]) => {
@@ -1234,7 +1770,7 @@ export class Viewer3D {
             const selection = { chain, resi: residues };
             this.viewer.addStyle(selection, {
                 stick: { color: HIGHLIGHT_COLOR, radius: 0.35 },
-                cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 }
+                cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 },
             });
             selections.push(selection);
         });
@@ -1249,19 +1785,11 @@ export class Viewer3D {
 
     resetCartoonStyles() {
         if (!this.viewer) return;
-        this.structures.forEach(s => {
-            this.viewer.setStyle(this._selectorFor(s), this._styleFor(s));
-        });
+        this._applyAllLoadedStyles();
         this.viewer.zoomTo();
         this.viewer.render();
     }
 
-    constructor(props = {}) {
-        this.onAtomSelect = props.onAtomSelect || null;
-    }
-
-    // Inspect mode: purely informational, single reusable label - never
-    // disturbs camera/style state. At most one inspect label ever exists.
     _handleInspectClick(atom) {
         if (!this.viewer) return;
         if (this.inspectLabelHandle) {
@@ -1270,6 +1798,7 @@ export class Viewer3D {
         }
         if (!atom) return;
 
+        this.lastInspectedAtom = atom;
         if (typeof this.onAtomSelect === 'function') {
             this.onAtomSelect(atom);
         }
@@ -1282,9 +1811,47 @@ export class Viewer3D {
             backgroundOpacity: 0.85,
             fontColor: '#F5F5F5',
             fontSize: 12,
-            borderThickness: 0
+            borderThickness: 0,
         });
         this.viewer.render();
+
+        if (!this.activeTour) {
+            this._renderInspectorOverlay(atom);
+        }
+    }
+
+    _renderInspectorOverlay(atom) {
+        const card = this.element?.querySelector('#hud-inspect-card');
+        if (!card) return;
+        let ownerStruct = this.structures[0] || null;
+        if (this.currentRunId && atom.chain) {
+            ownerStruct = this.structures.find(s => s.mustangChain === atom.chain) || ownerStruct;
+        }
+        const pdbId = ownerStruct?.pdbId || null;
+        const sourceAtom = this.currentRunId && ownerStruct?.sourceChain && ownerStruct.sourceChain !== '?'
+            ? { ...atom, chain: ownerStruct.sourceChain }
+            : atom;
+
+        renderResidueInspectorCard(card, {
+            atom: sourceAtom,
+            pdbId,
+            isPlddt: this._isPlddtStructure(pdbId),
+            onClose: () => {
+                this.lastInspectedAtom = null;
+                this._clearInspectLabel();
+                this.viewer?.render();
+            },
+            onFetchClinvar: this.onFetchClinvar,
+        });
+    }
+
+    _hideInspectorOverlay() {
+        this.lastInspectedAtom = null;
+        const card = this.element?.querySelector('#hud-inspect-card');
+        if (card) {
+            card.classList.add('hidden');
+            card.innerHTML = '';
+        }
     }
 
     _clearInspectLabel() {
@@ -1293,14 +1860,15 @@ export class Viewer3D {
         this.inspectLabelHandle = null;
     }
 
-    // 2-click atom-to-atom distance measurement. A 3rd click clears the
-    // completed pair and starts fresh, rather than requiring a separate
-    // "clear" affordance - keeps the header control count down.
     _handleMeasureClick(atom) {
         if (!this.viewer || !atom) return;
 
         if (this.measurePoints.length >= 2) {
-            this._clearMeasurement();
+            if (this.pinMeasurements) {
+                this.measurePoints = [];
+            } else {
+                this._clearMeasurement();
+            }
         }
 
         if (this.measurePoints.length === 0) {
@@ -1311,14 +1879,13 @@ export class Viewer3D {
                 backgroundOpacity: 0.9,
                 fontColor: '#111318',
                 fontSize: 11,
-                borderThickness: 0
+                borderThickness: 0,
             });
             this.measureHandles.push(handle);
             this.viewer.render();
             return;
         }
 
-        // 2nd click - complete the pair.
         const [a] = this.measurePoints;
         const b = atom;
         this.measurePoints.push(b);
@@ -1330,7 +1897,7 @@ export class Viewer3D {
                 start: { x: a.x, y: a.y, z: a.z },
                 end: { x: b.x, y: b.y, z: b.z },
                 color: HIGHLIGHT_COLOR,
-                dashed: true
+                dashed: true,
             }));
         } else if (this.viewer.addCylinder) {
             this.measureHandles.push(this.viewer.addCylinder({
@@ -1338,7 +1905,7 @@ export class Viewer3D {
                 end: { x: b.x, y: b.y, z: b.z },
                 radius: 0.05,
                 color: HIGHLIGHT_COLOR,
-                dashed: true
+                dashed: true,
             }));
         }
 
@@ -1349,7 +1916,7 @@ export class Viewer3D {
             backgroundOpacity: 0.85,
             fontColor: '#F5F5F5',
             fontSize: 12,
-            borderThickness: 0
+            borderThickness: 0,
         }));
 
         this.viewer.render();
@@ -1384,16 +1951,23 @@ export class Viewer3D {
         this.interactionMode = this.interactionMode === 'measure' ? 'inspect' : 'measure';
         this._clearMeasurement();
         this._clearInspectLabel();
+        this._hideInspectorOverlay();
         this._updateInteractionModeUI();
         if (this.viewer) this.viewer.render();
     }
 
     reset() {
         this.structures = [];
+        this.singleModelChains = [];
+        this.hiddenKeys.clear();
         this.rmsdDf = null;
         this.currentRunId = null;
-        this.currentStyle = 'cartoon';
+        this.currentStyle = this.defaultStyle || 'cartoon';
         this.currentColorScheme = 'chain';
+        this.fastBackboneMode = false;
+        this.loadedAtomCount = 0;
+        this.loadedResidueCount = 0;
+        this._initialCameraView = null;
         this.missenseScoresByPdbId = {};
         this.domainColorsByPdbId = {};
         this.disorderScoresByPdbId = {};
@@ -1404,6 +1978,9 @@ export class Viewer3D {
         this.measurePoints = [];
         this.measureHandles = [];
         this.inspectLabelHandle = null;
+        this._hideErrorBanner();
+        this._hideInspectorOverlay();
+        this.exitStoryTour(false);
         if (this.isSpinning && this.viewer) {
             this.viewer.spin(false);
         }
@@ -1418,6 +1995,8 @@ export class Viewer3D {
         }
         if (this.element) {
             this.element.querySelector("#ambient-placeholder").style.display = "flex";
+            const fastChk = this.element.querySelector('#chk-fast-backbone');
+            if (fastChk) fastChk.checked = false;
             this._renderEmptyHUD();
             this._updateStylePickerUI();
             this._updateColorSchemePopoverUI();

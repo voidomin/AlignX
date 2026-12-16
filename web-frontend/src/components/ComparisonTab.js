@@ -5,10 +5,15 @@ export class ComparisonTab {
     pastRuns = [];
     targetRunId = null;
     element = null;
+    onGoToWorkspace = null;
+
+    constructor(props = {}) {
+        this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
+    }
 
     render() {
         const div = document.createElement('div');
-        div.className = "flex-grow flex flex-col gap-4 overflow-y-auto pr-1";
+        div.className = "editorial-section";
         div.id = "tab-comparison-container";
 
         div.innerHTML = `
@@ -22,8 +27,10 @@ export class ComparisonTab {
 
             <div class="section-body flex flex-col gap-8">
                 <div id="comparison-controls" class="flex flex-col gap-2">
-                    <div class="text-center py-4 text-secondary font-body-sm">
-                        Run an alignment to enable comparison.
+                    <div class="flex flex-col items-center justify-center py-8 px-4 text-center bg-surface-raised/40 border border-border-subtle rounded-lg gap-2 text-secondary font-body-sm">
+                        <span class="material-symbols-outlined text-[24px] text-muted">compare_arrows</span>
+                        <span>Run an alignment to enable comparison.</span>
+                        <button type="button" id="comparison-goto-workspace-btn" class="btn-primary py-1 px-3 rounded-md font-label-sm text-label-sm mt-1">Go to Workspace</button>
                     </div>
                 </div>
 
@@ -31,6 +38,11 @@ export class ComparisonTab {
             </div>
         `;
         this.element = div;
+        this.element.addEventListener('click', (e) => {
+            if (e.target && e.target.closest('#comparison-goto-workspace-btn')) {
+                this.onGoToWorkspace();
+            }
+        });
         return div;
     }
 
@@ -62,8 +74,10 @@ export class ComparisonTab {
 
         if (!this.currentRunId) {
             controls.innerHTML = `
-                <div class="text-center py-4 text-secondary font-body-sm">
-                    Run an alignment to enable comparison.
+                <div class="flex flex-col items-center justify-center py-8 px-4 text-center bg-surface-raised/40 border border-border-subtle rounded-lg gap-2 text-secondary font-body-sm">
+                    <span class="material-symbols-outlined text-[24px] text-muted">compare_arrows</span>
+                    <span>Run an alignment to enable comparison.</span>
+                    <button type="button" id="comparison-goto-workspace-btn" class="btn-primary py-1 px-3 rounded-md font-label-sm text-label-sm mt-1">Go to Workspace</button>
                 </div>
             `;
             return;

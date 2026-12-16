@@ -177,10 +177,10 @@ describe('Viewer3D', () => {
     });
 
     describe('style switcher', () => {
-        it('renders 4 options and defaults to cartoon active', () => {
+        it('renders 6 options and defaults to cartoon active', () => {
             const v = makeViewer();
             const options = v.element.querySelectorAll('.viewer-style-option');
-            expect(options).toHaveLength(4);
+            expect(options).toHaveLength(6);
             const cartoonBtn = v.element.querySelector('.viewer-style-option[data-style="cartoon"]');
             expect(cartoonBtn.classList.contains('bg-surface-raised')).toBe(true);
         });
@@ -1332,6 +1332,58 @@ describe('Viewer3D', () => {
 
             v.reset();
             expect(badge.textContent).toBe('Inspect mode');
+        });
+    });
+
+    describe('Pro 3D Studio, Single-Structure Mode & Story Tours', () => {
+        it('enables PDB download for a single loaded structure and shows error banner on failed fetch', async () => {
+            const v = makeViewer();
+            await v.loadSingleStructure('4HHB');
+            expect(v.element.querySelector('#btn-download-pdb').disabled).toBe(false);
+            expect(v.element.querySelector('#btn-download-zip').disabled).toBe(true);
+
+            global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, statusText: 'Not Found' });
+            await v.loadSingleStructure('9ZZZ');
+            expect(v.element.querySelector('#viewer-error-banner').classList.contains('hidden')).toBe(false);
+        });
+
+        it('supports ballstick style, element/hydrophobicity/charge schemes, and studio background toggle', async () => {
+            const v = makeViewer();
+            await loadTwoStructures(v);
+            mockViewer.setStyle.mockClear();
+
+            v.setStyleRepresentation('ballstick');
+            expect(mockViewer.setStyle).toHaveBeenCalledWith(
+                { chain: 'A' },
+                expect.objectContaining({ stick: expect.any(Object), sphere: expect.any(Object) })
+            );
+
+            await v.setColorScheme('element');
+            expect(mockViewer.setStyle).toHaveBeenCalledWith(
+                { chain: 'A' },
+                expect.objectContaining({ stick: expect.objectContaining({ colorscheme: 'Jmol' }) })
+            );
+
+            const bgSelect = v.element.querySelector('#select-canvas-bg');
+            bgSelect.value = '#FFFFFF';
+            bgSelect.dispatchEvent(new Event('change'));
+            expect(mockViewer.setBackgroundColor).toHaveBeenCalledWith('#FFFFFF');
+        });
+
+        it('plays and exits a Guided 3D Story Tour', async () => {
+            const v = makeViewer();
+            await v.playStoryTour({
+                id: 'test-tour',
+                title: 'Glowing Test',
+                pdbId: '1EMA',
+                icon: 'flare',
+                chapters: [
+                    { title: 'Ch 1', kidStory: 'Hello world story', deepDive: 'Science note', cameraAction: { zoomAll: true } },
+                ],
+            });
+            expect(v.element.querySelector('#hud-story-tour').classList.contains('hidden')).toBe(false);
+            v.exitStoryTour();
+            expect(v.element.querySelector('#hud-story-tour').classList.contains('hidden')).toBe(true);
         });
     });
 });
