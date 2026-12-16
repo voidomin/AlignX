@@ -1328,4 +1328,94 @@ describe('WorkspaceTab', () => {
             expect(summary.textContent).toBe('Water filtered · ions kept');
         });
     });
+
+    describe('Plain-English search, 3D preview button, and Story Tours', () => {
+        it('runs plain-English text search when a non-ID topic is submitted and adds chosen hit', async () => {
+            const onSearchByText = vi.fn().mockResolvedValue({
+                results: [
+                    { pdb_id: '1EMA', title: 'Green Fluorescent Protein', simple_summary: 'Glowing jellyfish lantern', organism: 'Aequorea victoria', resolution: '1.90 Å' },
+                ],
+            });
+            const onAddPDB = vi.fn();
+            const tab = makeTab({ onSearchByText, onAddPDB });
+            tab.render();
+
+            const input = tab.element.querySelector('#workspace-add-pdb-input');
+            input.value = 'jellyfish';
+            tab.element.querySelector('#workspace-add-pdb-btn').click();
+            await flushAsync();
+
+            expect(onSearchByText).toHaveBeenCalledWith('jellyfish');
+            const hitBtn = tab.element.querySelector('.text-search-hit-btn');
+            expect(hitBtn).not.toBeNull();
+            hitBtn.click();
+            expect(onAddPDB).toHaveBeenCalledWith('1EMA');
+        });
+
+        it('renders View 3D button on each loaded structure card and Story Tour cards in empty state', () => {
+            const onStartStoryTour = vi.fn();
+            const emptyTab = makeTab({ onStartStoryTour });
+            emptyTab.render();
+            const tourBtns = emptyTab.element.querySelectorAll('.story-tour-btn');
+            expect(tourBtns.length).toBeGreaterThanOrEqual(4);
+            tourBtns[0].click();
+            expect(onStartStoryTour).toHaveBeenCalledTimes(1);
+
+            const onPreviewIn3D = vi.fn();
+            const loadedTab = makeTab({
+                selectedPDBs: ['4HHB'],
+                chainSelections: { '4HHB': 'A' },
+                onPreviewIn3D,
+            });
+            loadedTab.render();
+            const previewBtn = loadedTab.element.querySelector('.preview-3d-btn');
+            expect(previewBtn).not.toBeNull();
+            previewBtn.click();
+            expect(onPreviewIn3D).toHaveBeenCalledWith('4HHB', 'A');
+        });
+
+        it('shows inline validation, empty/error search feedback, and large-complex badge', async () => {
+            const onSearchByText = vi.fn()
+                .mockResolvedValueOnce({ results: [] })
+                .mockRejectedValueOnce(new Error('Search offline'));
+            const tab = makeTab({ onSearchByText });
+            tab.render();
+
+            const input = tab.element.querySelector('#workspace-add-pdb-input');
+            const addBtn = tab.element.querySelector('#workspace-add-pdb-btn');
+            addBtn.click();
+            expect(tab.element.querySelector('#workspace-input-feedback').textContent).toContain('Type a protein name');
+
+            input.value = 'x';
+            addBtn.click();
+            expect(tab.element.querySelector('#workspace-input-feedback').textContent).toContain('valid PDB ID');
+
+            input.value = 'unmatched';
+            addBtn.click();
+            await flushAsync();
+            expect(tab.element.querySelector('#workspace-text-search-results').textContent).toContain('No proteins found');
+
+            input.value = 'broken';
+            addBtn.click();
+            await flushAsync();
+            expect(tab.element.querySelector('#workspace-text-search-results').textContent).toContain('Search offline');
+
+            const largeTab = makeTab({
+                selectedPDBs: ['7JTL'],
+                pdbMetadata: {
+                    '7JTL': {
+                        source: 'pdb',
+                        format: 'cif',
+                        total_atoms: 32000,
+                        file_size_mb: 6.4,
+                        is_large_structure: true,
+                        chains: [{ id: 'A', residue_count: 1200, gaps: [] }],
+                    },
+                },
+            });
+            largeTab.render();
+            expect(largeTab.element.textContent).toContain('Large complex');
+            expect(largeTab.element.textContent).toContain('mmCIF');
+        });
+    });
 });

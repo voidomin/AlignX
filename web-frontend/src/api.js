@@ -115,6 +115,12 @@ export async function fetchSuggestions(q) {
     return res.json();
 }
 
+export async function searchStructuresByText(q, limit = 8) {
+    const res = await fetch(buildUrl('/api/search-text', { q, limit }), { headers: authHeaders() });
+    if (!res.ok) throw new Error("Plain-English search failed");
+    return res.json();
+}
+
 export async function fetchChains(pdbIds) {
     const res = await fetch(buildUrl('/api/chains'), {
         method: 'POST',
@@ -389,10 +395,11 @@ export async function fetchComparison(currentRunId, targetRunId) {
 // runId is optional (Discover-mode/uploaded structures reachable in the raw
 // download folder have no run at all) - the backend already treats it as
 // optional, resolving the raw folder first regardless.
-export async function fetchLigands(pdbId, runId) {
+export async function fetchLigands(pdbId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
+    if (ensureDownloaded) params.ensure_downloaded = 'true';
     const res = await fetch(buildUrl('/api/ligands', params), { headers: authHeaders() });
     if (!res.ok) throw new Error("Ligands fetch failed");
     return res.json();
@@ -415,20 +422,22 @@ export async function fetchLigandInfo(ligandCode) {
 // ligand (see src/backend/ligand_analyzer.py's find_candidate_pockets) -
 // not a validated tool-grade result, so callers should only reach for this
 // once fetchLigands() has already come back empty.
-export async function fetchPockets(pdbId, runId) {
+export async function fetchPockets(pdbId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
+    if (ensureDownloaded) params.ensure_downloaded = 'true';
     const res = await fetch(buildUrl('/api/pockets', params), { headers: authHeaders() });
     if (!res.ok) throw new Error("Pocket detection failed");
     return res.json();
 }
 
-export async function fetchInteractions(pdbId, ligandId, runId) {
+export async function fetchInteractions(pdbId, ligandId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     ligandId = assertSafeSegment(ligandId, 'ligandId');
     const params = { pdb_id: pdbId, ligand_id: ligandId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
+    if (ensureDownloaded) params.ensure_downloaded = 'true';
     const res = await fetch(buildUrl('/api/interactions', params), { headers: authHeaders() });
     if (!res.ok) throw new Error("Interactions fetch failed");
     return res.json();
@@ -554,10 +563,11 @@ export function getMorphFramesUrl(runId, pdbIdA, pdbIdB, numFrames) {
 // completed Compare-mode run), this resolves any downloaded structure by
 // id alone - e.g. a Discover-mode query structure that was never part of
 // an alignment - via the same backend lookup /api/ligands already uses.
-export function getStructureFileUrl(pdbId, sessionId) {
+export function getStructureFileUrl(pdbId, sessionId, ensureDownloaded = false) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (sessionId) params.session_id = assertSafeSegment(sessionId, 'sessionId');
+    if (ensureDownloaded) params.ensure_downloaded = 'true';
     return withApiKey(buildUrl('/api/structure-file', params));
 }
 

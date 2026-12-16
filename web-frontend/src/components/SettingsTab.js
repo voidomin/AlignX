@@ -20,6 +20,10 @@ export class SettingsTab {
     element = null;
     settings = null;
 
+    constructor(props = {}) {
+        this.onSettingsUpdated = props.onSettingsUpdated || null;
+    }
+
     render() {
         const div = document.createElement('div');
         div.className = "editorial-section";
@@ -64,6 +68,7 @@ export class SettingsTab {
                             <label class="flex flex-col gap-1">
                                 <span class="font-label-sm text-label-sm text-secondary uppercase">Max PDB file size (MB)</span>
                                 <input id="setting-max-file-size" type="number" min="10" max="2000" class="bg-surface-raised border border-border rounded-md px-3 py-2 font-body-sm font-mono text-primary" />
+                                <span class="font-body-sm text-[11px] text-muted">Cloud free-tier (512 MB RAM) recommended ceiling: &le; 25 MB (~200k atoms). Local Docker/Desktop handles 200+ MB mmCIF assemblies.</span>
                             </label>
                         </div>
                     </div>
@@ -151,6 +156,7 @@ export class SettingsTab {
         try {
             this.settings = await saveSettings(this.readForm());
             this.populateForm();
+            if (this.onSettingsUpdated) this.onSettingsUpdated(this.settings);
             this.showFeedback('Settings saved successfully.', false);
         } catch (err) {
             console.error("Failed to save settings:", err);
@@ -162,6 +168,7 @@ export class SettingsTab {
         try {
             this.settings = await resetSettings();
             this.populateForm();
+            if (this.onSettingsUpdated) this.onSettingsUpdated(this.settings);
             this.showFeedback('Defaults restored.', false);
         } catch (err) {
             console.error("Failed to reset settings:", err);

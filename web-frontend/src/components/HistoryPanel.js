@@ -1,12 +1,15 @@
 import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, fetchRunsTrend } from '../api';
+import { showToast } from '../utils/toast';
 
 const PAGE_SIZE = 20;
 
 export class HistoryPanel {
-    constructor(props) {
+    constructor(props = {}) {
         this.onReloadRun = props.onReloadRun;
+        this.onGoToWorkspace = props.onGoToWorkspace || null;
         this.element = null;
         this.runsList = [];
+        this.filterQuery = '';
         this.total = 0;
     }
 
@@ -25,6 +28,9 @@ export class HistoryPanel {
             </header>
 
             <div class="section-body flex flex-col gap-6">
+                <div class="flex items-center gap-2">
+                    <input id="history-search-input" type="search" placeholder="Filter past runs by PDB ID, tag, note, or mode (compare / discover)…" aria-label="Filter past runs" class="w-full bg-surface-raised border border-border rounded-md px-3 py-1.5 font-body-sm text-body-sm text-primary focus:outline-none focus:border-accent font-mono" />
+                </div>
                 <div id="history-runs-list" class="flex flex-col">
                     <div class="text-center py-12 text-secondary font-body-sm">
                         <span class="animate-spin material-symbols-outlined text-[24px] mb-2">sync</span>
@@ -58,6 +64,15 @@ export class HistoryPanel {
         this.element = div;
         this.element.querySelector('#history-clear-all-btn').addEventListener('click', () => this.clearAll());
         this.element.querySelector('#trend-load-btn').addEventListener('click', () => this.loadTrend());
+        this.element.querySelector('#history-search-input')?.addEventListener('input', (e) => {
+            this.filterQuery = e.target.value.trim().toLowerCase();
+            this._applySearchFilter();
+        });
+        this.element.addEventListener('click', (e) => {
+            if (e.target?.closest('#history-goto-workspace-btn') && this.onGoToWorkspace) {
+                this.onGoToWorkspace();
+            }
+        });
         this.loadHistoryData();
         return div;
     }
@@ -70,16 +85,54 @@ export class HistoryPanel {
             await clearAllHistory();
             this.runsList = [];
             this.total = 0;
+            this._syncClearButtonState();
             const container = this.element.querySelector('#history-runs-list');
-            container.innerHTML = `
-                <div class="text-center py-12 text-secondary font-body-sm">
-                    No past alignment sessions found.
-                </div>
-            `;
+            container.innerHTML = this._emptyStateHTML();
         } catch (err) {
             console.error("Failed to clear history:", err);
-            alert(err.message || "Failed to clear history.");
+            showToast(err.message || "Failed to clear history.", 'error');
         }
+    }
+
+    _emptyStateHTML(customText = 'No past alignment sessions found.') {
+        return `
+            <div class="flex flex-col items-center justify-center py-10 px-4 text-center bg-surface-raised/40 border border-border-subtle rounded-lg gap-2 text-secondary font-body-sm">
+                <span class="material-symbols-outlined text-[24px] text-muted">history</span>
+                <span>${customText}</span>
+                ${this.onGoToWorkspace ? `<button type="button" id="history-goto-workspace-btn" class="btn-primary py-1 px-3 rounded-md font-label-sm text-label-sm mt-1">Go to Workspace</button>` : ''}
+            </div>
+        `;
+    }
+
+    _syncClearButtonState() {
+        const btn = this.element?.querySelector('#history-clear-all-btn');
+        if (!btn) return;
+        const empty = this.runsList.length === 0;
+        btn.classList.toggle('opacity-40', empty);
+        btn.classList.toggle('cursor-not-allowed', empty);
+    }
+
+    _applySearchFilter() {
+        if (!this.element) return;
+        const container = this.element.querySelector('#history-runs-list');
+        container.innerHTML = '';
+        if (this.runsList.length === 0) {
+            container.innerHTML = this._emptyStateHTML();
+            return;
+        }
+        const q = this.filterQuery;
+        const filtered = !q
+            ? this.runsList
+            : this.runsList.filter(run => {
+                const hay = JSON.stringify([run.id, run.pdb_ids, run.notes, run.tags, run.metadata?.run_type || 'compare']).toLowerCase();
+                return hay.includes(q);
+            });
+        if (filtered.length === 0) {
+            container.innerHTML = this._emptyStateHTML('No past runs match your filter.');
+            return;
+        }
+        this.renderRuns(filtered);
+        if (!q) this.renderLoadMoreControl();
     }
 
     async loadHistoryData() {
@@ -88,14 +141,11 @@ export class HistoryPanel {
             const data = await fetchHistory(PAGE_SIZE, 0);
             this.runsList = data.runs || [];
             this.total = data.total || this.runsList.length;
+            this._syncClearButtonState();
 
             container.innerHTML = "";
             if (this.runsList.length === 0) {
-                container.innerHTML = `
-                    <div class="text-center py-12 text-secondary font-body-sm">
-                        No past alignment sessions found.
-                    </div>
-                `;
+                container.innerHTML = this._emptyStateHTML();
                 return;
             }
 

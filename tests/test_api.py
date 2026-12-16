@@ -4654,3 +4654,99 @@ def test_discover_citations_endpoint_passes_through_http_exceptions_unwrapped():
         assert response.status_code == 502
         assert response.json()["detail"] == "upstream boom"
     api_module.discovery_jobs.clear()
+
+
+def test_structure_file_ensure_downloaded_fetches_missing_public_structure(tmp_path):
+    pdb_file = tmp_path / "4hhb.pdb"
+    pdb_file.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000\n")
+
+    with patch("src.backend.api._find_structure_pdb_path", return_value=None), patch(
+        "src.backend.pdb_manager.PDBManager.download_pdb",
+        new=AsyncMock(return_value=(True, "Downloaded", pdb_file)),
+    ):
+        response = client.get("/api/structure-file?pdb_id=4HHB&ensure_downloaded=true")
+
+    assert response.status_code == 200
+    assert "ATOM" in response.text
+
+
+def test_search_text_returns_curated_everyday_matches_without_network():
+    with patch("src.backend.api._search_rcsb_fulltext", new=AsyncMock(return_value=[])):
+        response = client.get("/api/search-text?q=jellyfish")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["query"] == "jellyfish"
+    assert any(item["pdb_id"] == "1EMA" for item in data["results"])
+    assert data["results"][0]["curated"] is True
+    assert data["results"][0]["simple_summary"]
+
+
+def test_search_text_merges_live_rcsb_results_with_curated():
+    live_hit = [
+        {
+            "pdb_id": "6LU7",
+            "title": "SARS-CoV-2 main protease",
+            "simple_summary": None,
+            "organism": "SARS-CoV-2",
+            "method": "X-RAY DIFFRACTION",
+            "resolution": "2.16 Å",
+            "category": "RCSB Archive",
+            "curated": False,
+        }
+    ]
+    with patch(
+        "src.backend.api._search_rcsb_fulltext", new=AsyncMock(return_value=live_hit)
+    ):
+        response = client.get("/api/search-text?q=covid&limit=5")
+
+    assert response.status_code == 200
+    ids = [r["pdb_id"] for r in response.json()["results"]]
+    assert "7KRR" in ids
+    assert "6LU7" in ids
+
+
+def test_search_text_live_rcsb_fulltext_and_token_scoring():
+    rcsb_post_resp = MagicMock()
+    rcsb_post_resp.status_code = 200
+    rcsb_post_resp.json.return_value = {
+        "result_set": [{"identifier": "6LU7"}, {"identifier": "BADID12"}]
+    }
+    with patch(
+        "httpx.AsyncClient.post", new=AsyncMock(return_value=rcsb_post_resp)
+    ), patch(
+        "src.backend.pdb_manager.PDBManager._fetch_rcsb_metadata",
+        new=AsyncMock(
+            return_value={
+                "6LU7": {
+                    "title": "SARS-CoV-2 Mpro",
+                    "organism": "SARS-CoV-2",
+                    "method": "X-RAY DIFFRACTION",
+                    "resolution": "2.16 Å",
+                }
+            }
+        ),
+    ):
+        response = client.get("/api/search-text?q=protease%20crystal&limit=4")
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert any(r["pdb_id"] == "6LU7" and r["curated"] is False for r in results)
+
+
+def test_search_text_handles_rcsb_error_gracefully():
+    with patch("httpx.AsyncClient.post", side_effect=RuntimeError("network down")):
+        response = client.get("/api/search-text?q=obscureproteinquery")
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_structure_file_ensure_downloaded_returns_404_when_download_fails():
+    with patch("src.backend.api._find_structure_pdb_path", return_value=None), patch(
+        "src.backend.pdb_manager.PDBManager.download_pdb",
+        new=AsyncMock(return_value=(False, "404", None)),
+    ):
+        response = client.get("/api/structure-file?pdb_id=9ZZZ&ensure_downloaded=true")
+
+    assert response.status_code == 404

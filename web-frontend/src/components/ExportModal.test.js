@@ -155,4 +155,20 @@ describe('ExportModal', () => {
         modal3.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         expect(document.getElementById('export-studio-modal')).toBeNull();
     });
+
+    it('renders single-structure export & manuscript methods studio when selectedPDBs exist without a runId', () => {
+        const onCaptureHiDpiPng = vi.fn();
+        const modal = showExportModal({
+            runId: null,
+            selectedPDBs: ['1EMA'],
+            onCaptureHiDpiPng,
+        });
+
+        expect(modal.textContent).toContain('Structure & Figure Export Studio');
+        expect(modal.textContent).toContain('Download 1EMA');
+        expect(modal.querySelector('#export-methods-text').textContent).toContain('3Dmol.js');
+
+        modal.querySelector('#export-single-hidpi-btn').click();
+        expect(onCaptureHiDpiPng).toHaveBeenCalledTimes(1);
+    });
 });

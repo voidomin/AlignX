@@ -13,7 +13,21 @@ import { SettingsTab } from './components/SettingsTab';
 import { showExportModal } from './components/ExportModal';
 import { showShortcutsModal } from './components/ShortcutsModal';
 import { showGlossaryModal } from './utils/rosettaStone';
-import { fetchChains, runAlignment, pollJobUntilDone, fetchLigands, isValidPdbId, uploadStructure as apiUploadStructure, predictFromSequence as apiPredictFromSequence, fetchRun, setApiKeyOverride } from './api';
+import { showToast, showConfirmDialog } from './utils/toast';
+import {
+    fetchChains,
+    runAlignment,
+    pollJobUntilDone,
+    fetchLigands,
+    isValidPdbId,
+    uploadStructure as apiUploadStructure,
+    predictFromSequence as apiPredictFromSequence,
+    fetchRun,
+    setApiKeyOverride,
+    searchStructuresByText,
+    fetchMutationImpact,
+    fetchSettings,
+} from './api';
 
 class App {
     static MAX_PROTEINS = 20; // matches config.yaml's core.max_proteins default
@@ -57,7 +71,11 @@ class App {
                 if (atom && this.sequenceTab) {
                     this.sequenceTab.highlightColumnByResidue(atom.chain, atom.resi);
                 }
-            }
+            },
+            onQuickPreviewPdb: (pdbId) => {
+                void this.addPDB(pdbId);
+            },
+            onFetchClinvar: (pdbId, chain, resi, mutant) => fetchMutationImpact(pdbId, chain, resi, mutant),
         });
 
         this.workspaceTab = new WorkspaceTab({
@@ -71,9 +89,19 @@ class App {
             onRemovePDB: (pdbId) => this.removePDB(pdbId),
             onChainSelection: (pdbId, chainId) => {
                 this.chainSelections[pdbId] = chainId;
+                if (!this.currentRunId && this.viewer3D.structures[0]?.pdbId === pdbId) {
+                    this.viewer3D.focusSingleChain(chainId);
+                }
             },
             onRunAlignment: () => this.executeAlignment(),
             onQuickStart: (pdbIds) => this.loadQuickStart(pdbIds),
+            onPreviewIn3D: (pdbId, chainId) => {
+                void this.viewer3D.loadSingleStructure(pdbId, chainId);
+            },
+            onSearchByText: (query) => searchStructuresByText(query),
+            onStartStoryTour: (tour) => {
+                void this.startStoryTour(tour);
+            },
             isSharedView: this.isSharedView
         });
 
@@ -105,19 +133,31 @@ class App {
         this.clustersTab = new ClustersTab({
             onGoToWorkspace: () => this.switchTab('workspace')
         });
-        this.comparisonTab = new ComparisonTab();
+        this.comparisonTab = new ComparisonTab({
+            onGoToWorkspace: () => this.switchTab('workspace')
+        });
 
         this.historyPanel = new HistoryPanel({
-            onReloadRun: (run) => this.reloadPastRun(run)
+            onReloadRun: (run) => this.reloadPastRun(run),
+            onGoToWorkspace: () => this.switchTab('workspace')
         });
 
         this.dashboardTab = new DashboardTab({
             onReloadRun: (run) => this.reloadPastRun(run),
             onQuickStart: (pdbIds) => this.loadQuickStart(pdbIds),
+            onStartStoryTour: (tour) => {
+                void this.startStoryTour(tour);
+            },
             onGoToWorkspace: () => this.switchTab('workspace')
         });
 
-        this.settingsTab = new SettingsTab();
+        this.settingsTab = new SettingsTab({
+            onSettingsUpdated: (settings) => {
+                if (settings?.viewer_default_style) {
+                    this.viewer3D.setDefaultStyle(settings.viewer_default_style);
+                }
+            }
+        });
     }
 
     render(rootElement) {
@@ -164,6 +204,7 @@ class App {
         // Render initial tab content
         this.updateTabContentPane();
         this.setupGlobalKeyboardShortcuts();
+        void this._applySavedViewerDefaults();
 
         if (this.isSharedView) {
             // The default demo structures (4RLT/3UG9) are about to be
@@ -309,8 +350,19 @@ class App {
         this.updateTabContentPane();
     }
 
-    async loadChainsMetadata() {
-        if (this.selectedPDBs.length === 0) return;
+    async _applySavedViewerDefaults() {
+        try {
+            const settings = await fetchSettings();
+            if (settings?.viewer_default_style) {
+                this.viewer3D.setDefaultStyle(settings.viewer_default_style);
+            }
+        } catch {
+            // non-fatal background preference load
+        }
+    }
+
+    async loadChainsMetadata(newlyAddedIds = []) {
+        if (this.selectedPDBs.length === 0) return true;
         this.workspaceTab.setLoadingChains(true);
         try {
             const data = await fetchChains(this.selectedPDBs);
@@ -323,56 +375,104 @@ class App {
                 }
             });
             this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+            return true;
         } catch (err) {
             console.error("Failed to load chain selection data:", err);
+            if (newlyAddedIds.length > 0) {
+                const failedSet = new Set(newlyAddedIds);
+                this.selectedPDBs = this.selectedPDBs.filter(pid => !failedSet.has(pid));
+                newlyAddedIds.forEach(pid => { delete this.chainSelections[pid]; });
+                this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+            }
+            showToast(err.message || "Could not fetch structure coordinates — check the ID or connection.", 'error');
+            return false;
         } finally {
             this.workspaceTab.setLoadingChains(false);
         }
     }
 
-    // The 3D viewer reacts to the structure list immediately, decoupled
-    // from any job: exactly 1 structure gets an instant raw-file preview
-    // (fast - no Foldseek involved, unlike the old Discover-mode flow that
-    // only updated the viewer once a slow search job completed); 0 or 2+
-    // structures fall back to the placeholder until a real alignment
-    // (loadSuperposition, from executeAlignment()/reloadPastRun()) replaces it.
-    syncViewerToStructureCount() {
-        if (this.selectedPDBs.length === 1) {
-            void this.viewer3D.loadSingleStructure(this.selectedPDBs[0]);
-        } else {
+    // Even before a 2+ alignment runs, keep the 3D viewer alive with an
+    // immediate single-structure preview of the active/most-recently-added
+    // protein (rather than wiping the canvas blank on count >= 2), and sync
+    // single-structure Ligands/Analytics state when no alignment run is active.
+    syncViewerToStructureCount(preferredPreviewId = null) {
+        if (this.selectedPDBs.length === 0) {
             this.viewer3D.reset();
+            this.currentLigands = [];
+            this.ligandTab.updateLigands([], null, []);
+            return;
         }
+        if (!this.currentRunId) {
+            const targetId = (preferredPreviewId && this.selectedPDBs.includes(preferredPreviewId))
+                ? preferredPreviewId
+                : this.selectedPDBs.at(-1);
+            void this.viewer3D.loadSingleStructure(targetId, this.chainSelections[targetId]);
+            void this._refreshStandaloneLigands();
+        }
+    }
+
+    async _refreshStandaloneLigands() {
+        if (this.currentRunId || this.selectedPDBs.length === 0) return;
+        const refId = this.selectedPDBs[0];
+        try {
+            const ligData = await fetchLigands(refId, null, true);
+            this.currentLigands = ligData.ligands || [];
+        } catch {
+            this.currentLigands = [];
+        }
+        this.ligandTab.updateLigands(this.currentLigands, null, this.selectedPDBs, null);
+    }
+
+    async startStoryTour(tour) {
+        if (!tour?.pdbId) return;
+        this.currentRunId = null;
+        this.topBar.setRunActive(false);
+        if (!this.selectedPDBs.includes(tour.pdbId)) {
+            this.selectedPDBs = [tour.pdbId];
+            this.chainSelections = {};
+            this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+            const ok = await this.loadChainsMetadata([tour.pdbId]);
+            if (!ok) return;
+        }
+        this.switchTab('workspace');
+        await this.viewer3D.playStoryTour(tour);
+        void this._refreshStandaloneLigands();
     }
 
     async addPDB(pdbId) {
         pdbId = pdbId.toUpperCase().trim();
         if (!isValidPdbId(pdbId)) return;
-        if (this.selectedPDBs.includes(pdbId)) return;
+        if (this.selectedPDBs.includes(pdbId)) {
+            void this.viewer3D.loadSingleStructure(pdbId, this.chainSelections[pdbId]);
+            return;
+        }
 
+        this.currentRunId = null;
+        this.topBar.setRunActive(false);
         this.selectedPDBs.push(pdbId);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-        // loadChainsMetadata() is what actually triggers the backend to
-        // download this structure (POST /api/chains -> batch_download) -
-        // syncing the viewer before it resolves would race a fresh
-        // structure's download, 404ing on /api/structure-file.
-        await this.loadChainsMetadata();
-        this.syncViewerToStructureCount();
+        const ok = await this.loadChainsMetadata([pdbId]);
+        if (ok) {
+            this.syncViewerToStructureCount(pdbId);
+        }
     }
 
-    // Same cap config.yaml's core.max_proteins enforces server-side - a batch
-    // paste is the one path that can realistically blow past it in one go,
-    // where one-at-a-time adding never practically did.
     async addManyPDBs(pdbIds) {
         const room = App.MAX_PROTEINS - this.selectedPDBs.length;
         const accepted = pdbIds.slice(0, Math.max(room, 0));
         const overCap = pdbIds.length - accepted.length;
 
+        if (accepted.length > 0) {
+            this.currentRunId = null;
+            this.topBar.setRunActive(false);
+        }
         this.selectedPDBs.push(...accepted);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-        if (accepted.length > 0) await this.loadChainsMetadata();
-        this.syncViewerToStructureCount();
+        let ok = true;
+        if (accepted.length > 0) ok = await this.loadChainsMetadata(accepted);
+        if (ok) this.syncViewerToStructureCount(accepted[0]);
 
-        return { added: accepted, overCap };
+        return { added: ok ? accepted : [], overCap };
     }
 
     // The upload endpoint already returns full chain info for the one
@@ -391,9 +491,11 @@ class App {
         if (info.chains && info.chains.length > 0) {
             this.chainSelections[structureId] = info.chains[0].id;
         }
+        this.currentRunId = null;
+        this.topBar.setRunActive(false);
         this.selectedPDBs.push(structureId);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-        this.syncViewerToStructureCount();
+        this.syncViewerToStructureCount(structureId);
     }
 
     // Same one-round-trip shape as uploadStructure() above - the predict
@@ -411,25 +513,33 @@ class App {
         if (info.chains && info.chains.length > 0) {
             this.chainSelections[structureId] = info.chains[0].id;
         }
+        this.currentRunId = null;
+        this.topBar.setRunActive(false);
         this.selectedPDBs.push(structureId);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-        this.syncViewerToStructureCount();
+        this.syncViewerToStructureCount(structureId);
     }
 
     removePDB(pdbId) {
         this.selectedPDBs = this.selectedPDBs.filter(pid => pid !== pdbId);
         delete this.chainSelections[pdbId];
+        if (this.selectedPDBs.length < 2) {
+            this.currentRunId = null;
+            this.topBar.setRunActive(false);
+        }
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.syncViewerToStructureCount();
     }
 
     async loadQuickStart(pdbIds) {
+        this.currentRunId = null;
+        this.topBar.setRunActive(false);
         this.selectedPDBs = [...pdbIds];
         this.chainSelections = {};
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.switchTab('workspace');
-        await this.loadChainsMetadata();
-        this.syncViewerToStructureCount();
+        const ok = await this.loadChainsMetadata(pdbIds);
+        if (ok) this.syncViewerToStructureCount(pdbIds[0]);
     }
 
     async executeAlignment() {
@@ -497,7 +607,7 @@ class App {
 
         } catch (err) {
             console.error("Alignment run failed:", err);
-            alert(`Alignment pipeline failed: ${err.message}`);
+            showToast(`Alignment pipeline failed: ${err.message}`, 'error', 7000);
         } finally {
             this.setAligningState(false);
         }
@@ -637,8 +747,15 @@ class App {
         this.switchTab('sequence');
     }
 
-    resetWorkspace() {
-        if (confirm("Reset current workspace and clear selected structures?")) {
+    async resetWorkspace() {
+        const confirmed = await showConfirmDialog({
+            title: 'Reset Workspace',
+            message: 'Clear all currently loaded structures and reset the active 3D view?',
+            confirmLabel: 'Reset Workspace',
+            cancelLabel: 'Keep Working',
+            danger: true,
+        });
+        if (confirmed) {
             this.selectedPDBs = [];
             this.chainSelections = {};
             this.pdbMetadata = {};
@@ -674,6 +791,7 @@ class App {
         showExportModal({
             runId: this.currentRunId,
             selectedPDBs: this.selectedPDBs,
+            onCaptureHiDpiPng: () => this.viewer3D.downloadScreenshot(2),
         });
     }
 }

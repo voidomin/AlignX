@@ -1,5 +1,6 @@
 import { submitDiscoveryJob, pollJobUntilDone, getDiscoveryReportUrl, getDiscoveryExportUrl, getDiscoveryCitationsUrl } from '../api';
 import { renderDomainList, renderGoTermList } from '../utils/annotationRenderers';
+import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 import { escapeHtml } from '../escapeHtml';
 
 const SOURCE_LABELS = {
@@ -54,6 +55,17 @@ export class DiscoveryPanel {
 
     constructor(props = {}) {
         this.onClose = props.onClose || (() => {});
+        const modeToDetail = { explorer: 'public', student: 'student', researcher: 'researcher' };
+        this.detailLevel = modeToDetail[getExperienceMode()] || 'student';
+        this._unsubscribeMode = onExperienceModeChange((mode) => {
+            const mapped = modeToDetail[mode] || 'student';
+            if (this.detailLevel !== mapped) {
+                this.detailLevel = mapped;
+                if (this.results && this.element) {
+                    this.renderResults(this.results);
+                }
+            }
+        });
     }
 
     render() {

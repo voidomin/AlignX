@@ -2,6 +2,17 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.0]
+
+Universal 3D Molecular Studio, True Single-Protein & Large-Structure Support, and the Ages-8-to-PhD Experience Suite:
+- **True Single-Protein 3D & Tab Support**: single-structure 3D preview with loading & error/retry states, automatic bound-ligand (HETATM) stick rendering, per-chain coloring & visibility toggles, "View 3D" action on every Workspace card, and unlocked standalone Ligand/Pocket highlighting, PDB download, and Single-Structure Export Studio.
+- **Large-Structure & mmCIF Resiliency**: automatic `.cif` fallback in `PDBManager` when RCSB `.pdb` returns 404 (unlocking >99,999-atom / >62-chain assemblies), enforced remote download size limits, on-demand `ensure_downloaded` recovery on `/api/structure-file` & `/api/ligands` for stateless cloud deployments, and automatic Fast Backbone Trace / VDW surface guardrails for >18k–25k atom complexes.
+- **Pro 3D Studio & Publication Figure Exporter**: 6 representations (including Ball & Stick and Cross/Wire), 13 color schemes (adding Element CPK, Hydrophobicity, Electrostatics, and Thermal B-factor with live legend), Surface Type/Opacity/Color & Slab Pocket-Slicing controls, canonical non-accumulating camera presets, multi-measurement pinning, Light/Dark/Slate canvas themes, HUD toggle, 2× High-DPI PNG export, and auto-generated Manuscript Methods & Citations copy block.
+- **Global Experience Lens (Explorer / Student / Researcher)**: top-bar experience switcher tailoring progressive disclosure, molecular human-hair scale analogies, and Discovery detail depth from curious 8-year-olds to PhD researchers.
+- **Plain-English Protein Search (`/api/search-text`)**: hybrid curated everyday catalog + live RCSB Search API v2 full-text search so users can search topics like `"glowing jellyfish"`, `"caffeine"`, `"insulin"`, or `"spider silk"`.
+- **Interactive 3D Story Tours & Break-a-Protein Playground**: 4 multi-chapter guided 3D camera adventures (*How a Jellyfish Glows*, *Why 1 Tiny Brick Causes Sickle Cell*, *How Medicine Fits Like a Key in a Lock*, *Why Coffee Wakes Up Your Brain*) plus an interactive Residue Inspector card with biophysical mutation simulation and live ClinVar clinical lookup.
+- **UI/UX Loophole Sweep**: non-blocking toast & confirmation dialog system replacing native `alert()`/`confirm()`, History search/filter bar, unified empty-state CTAs across Clusters/Diff Runs/History, and live `viewer_default_style` synchronization from Settings.
+
 ## [3.99.0]
 
 Showcase Demos, Rosetta Stone plain-English guidance layer, and Desktop Edition packaging:

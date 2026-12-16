@@ -797,4 +797,15 @@ describe('api.js request-ID validation', () => {
         expect(global.fetch.mock.calls[0][0]).toContain('/api/qc');
         expect(global.fetch.mock.calls[0][0]).toContain('pdb_id=4HHB');
     });
+
+    it('searchStructuresByText queries /api/search-text and surfaces error on failure', async () => {
+        mockFetchOnce({ query: 'jellyfish', results: [{ pdb_id: '1EMA' }] });
+        const { searchStructuresByText } = await import('./api.js');
+        const data = await searchStructuresByText('jellyfish', 4);
+        expect(data.results[0].pdb_id).toBe('1EMA');
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/search-text');
+
+        mockFetchOnce({}, false, 500);
+        await expect(searchStructuresByText('jellyfish')).rejects.toThrow('Plain-English search failed');
+    });
 });
