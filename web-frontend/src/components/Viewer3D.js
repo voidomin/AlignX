@@ -123,23 +123,23 @@ export class Viewer3D {
 
     render() {
         const div = document.createElement('div');
-        div.className = "flex-1 panel-raised shadow-panel rounded-lg flex flex-col overflow-hidden relative [&:fullscreen]:rounded-none";
+        div.className = "flex-1 panel-raised shadow-panel rounded-lg flex flex-col overflow-visible relative [&:fullscreen]:rounded-none [&:fullscreen]:overflow-hidden";
         div.innerHTML = `
             <!-- Viewport Header -->
-            <div class="px-4 py-3 border-b border-border flex flex-col gap-2">
+            <div id="viewer-toolbar" class="relative z-40 px-3.5 py-2.5 border-b border-border flex flex-col gap-1.5 bg-surface rounded-t-lg">
                 <div class="flex flex-wrap justify-between items-center gap-2">
-                    <div class="flex items-center gap-2">
-                        <h3 id="viewer-title-heading" class="font-body-md text-body-md font-semibold text-primary">3D Molecular Viewer</h3>
-                        <span id="viewer-mode-badge" class="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-surface-raised border border-border-subtle text-secondary" title="Click any residue on the 3D model to inspect it">Inspect mode</span>
+                    <div class="flex items-center gap-2 min-w-0">
+                        <h3 id="viewer-title-heading" class="font-body-md text-body-sm font-semibold text-primary truncate">3D Molecular Viewer</h3>
+                        <span id="viewer-mode-badge" class="px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-surface-raised border border-border-subtle text-secondary shrink-0" title="Click any residue on the 3D model to inspect it">Inspect mode</span>
                     </div>
-                    <div class="flex gap-1.5 items-center flex-wrap">
+                    <div class="flex gap-1 items-center flex-wrap">
                         <details id="viewer-style-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Representation Style" aria-label="Representation Style">
-                                <span class="material-symbols-outlined text-[16px]">view_in_ar</span>
+                                <span class="material-symbols-outlined text-[15px]">view_in_ar</span>
                                 <span class="font-label-sm text-[11px]">Style</span>
-                                <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
+                                <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
+                            <div class="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
                                 ${STYLE_OPTIONS.map(o => `
                                     <button data-style="${o.key}" class="viewer-style-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors">${o.label}</button>
                                 `).join('')}
@@ -147,11 +147,11 @@ export class Viewer3D {
                         </details>
                         <details id="viewer-colorscheme-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Color Scheme" aria-label="Color Scheme">
-                                <span class="material-symbols-outlined text-[16px]">palette</span>
+                                <span class="material-symbols-outlined text-[15px]">palette</span>
                                 <span class="font-label-sm text-[11px]">Color</span>
-                                <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
+                                <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[235px] max-h-[70vh] overflow-y-auto">
+                            <div class="absolute right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[235px] max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto">
                                 ${(() => {
                                     let lastGroup = null;
                                     return COLOR_SCHEME_OPTIONS.map(o => {
@@ -168,16 +168,16 @@ export class Viewer3D {
                             </div>
                         </details>
                         <button id="btn-toggle-surface" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Molecular Surface" aria-label="Toggle Surface">
-                            <span class="material-symbols-outlined text-[16px]">blur_on</span>
+                            <span class="material-symbols-outlined text-[15px]">blur_on</span>
                             <span class="font-label-sm text-[11px]">Surface</span>
                         </button>
                         <details id="viewer-studio-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Scene Layers, Slice Clipping &amp; Publication Figure Studio" aria-label="3D Studio Tools">
-                                <span class="material-symbols-outlined text-[16px]">tune</span>
+                                <span class="material-symbols-outlined text-[15px]">tune</span>
                                 <span class="font-label-sm text-[11px]">Studio</span>
-                                <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
+                                <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-30 bg-surface border border-border rounded-lg shadow-panel p-3 flex flex-col gap-3 w-[275px] max-h-[75vh] overflow-y-auto text-[11px]">
+                            <div class="absolute right-0 top-full mt-1 z-50 bg-surface border border-border rounded-lg shadow-panel p-3 flex flex-col gap-3 w-[275px] max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto text-[11px]">
                                 <div class="flex flex-col gap-1.5">
                                     <span class="font-label-sm text-secondary uppercase tracking-wider">Molecular Layers</span>
                                     <label class="flex items-center justify-between cursor-pointer text-primary">
@@ -255,33 +255,33 @@ export class Viewer3D {
                         </details>
                     </div>
                 </div>
-                <div class="flex flex-wrap justify-between gap-2 items-center pt-1 border-t border-border-subtle">
-                    <div class="flex items-center gap-1">
+                <div class="flex flex-wrap justify-between gap-1.5 items-center pt-1.5 border-t border-border-subtle">
+                    <div class="flex items-center gap-0.5">
                         <button id="btn-toggle-measure" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Measurement Mode (M)" aria-label="Toggle Measurement Mode">
-                            <span class="material-symbols-outlined text-[16px]">straighten</span>
+                            <span class="material-symbols-outlined text-[15px]">straighten</span>
                             <span class="font-label-sm text-[11px]">Measure</span>
                         </button>
                         <button id="btn-toggle-morph" disabled class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Play Morph Animation (2-structure alignments only)" aria-label="Play Morph Animation">
-                            <span class="material-symbols-outlined text-[16px]">movie</span>
+                            <span class="material-symbols-outlined text-[15px]">movie</span>
                             <span class="font-label-sm text-[11px]">Morph</span>
                         </button>
                         <button id="btn-toggle-spin" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Toggle Auto-Spin (S)" aria-label="Toggle Auto-Spin">
-                            <span class="material-symbols-outlined text-[16px]">autorenew</span>
+                            <span class="material-symbols-outlined text-[15px]">autorenew</span>
                             <span class="font-label-sm text-[11px]">Spin</span>
                         </button>
                     </div>
-                    <div class="flex items-center gap-1">
+                    <div class="flex items-center gap-0.5">
                         <button id="btn-reset-view" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Reset View, Highlights &amp; Center (R)" aria-label="Reset View">
-                            <span class="material-symbols-outlined text-[16px]">center_focus_strong</span>
+                            <span class="material-symbols-outlined text-[15px]">center_focus_strong</span>
                             <span class="font-label-sm text-[11px]">Reset</span>
                         </button>
                         <details id="viewer-camera-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Camera Orientation Presets" aria-label="Camera Orientation Presets">
-                                <span class="material-symbols-outlined text-[16px]">videocam</span>
+                                <span class="material-symbols-outlined text-[15px]">videocam</span>
                                 <span class="font-label-sm text-[11px]">Camera</span>
-                                <span class="material-symbols-outlined text-[14px] group-open:rotate-180 transition-transform">expand_more</span>
+                                <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-20 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[140px]">
+                            <div class="absolute right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
                                 <button data-camera-preset="front" class="viewer-camera-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors flex items-center justify-between">
                                     <span>Front (Default)</span>
                                     <span class="font-mono text-[10px] text-muted">+Z</span>
@@ -309,28 +309,28 @@ export class Viewer3D {
                                 </button>
                             </div>
                         </details>
-                        <button id="btn-screenshot" class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Download Screenshot (PNG)" aria-label="Download Screenshot (PNG)">
-                            <span class="material-symbols-outlined text-[16px]">photo_camera</span>
+                        <button id="btn-screenshot" class="px-1.5 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center gap-1" title="Download Screenshot (PNG)" aria-label="Download Screenshot (PNG)">
+                            <span class="material-symbols-outlined text-[15px]">photo_camera</span>
                             <span class="font-label-sm text-[11px]">PNG</span>
                         </button>
-                        <button id="btn-toggle-fullscreen" class="p-1.5 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center" title="Toggle Fullscreen (F)" aria-label="Toggle Fullscreen">
-                            <span class="material-symbols-outlined text-[16px]">fullscreen</span>
-                        </button>
                         <div class="h-4 w-px bg-border-subtle mx-0.5" aria-hidden="true"></div>
-                        <button id="btn-download-pdb" disabled class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Active Structure / Superimposed PDB" aria-label="Download Structure PDB">
-                            <span class="material-symbols-outlined text-[16px]">download_for_offline</span>
+                        <button id="btn-download-pdb" disabled class="px-1.5 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Active Structure / Superimposed PDB" aria-label="Download Structure PDB">
+                            <span class="material-symbols-outlined text-[15px]">download_for_offline</span>
                             <span class="font-label-sm text-[11px]">PDB</span>
                         </button>
-                        <button id="btn-download-zip" disabled class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Complete Alignment Bundle (ZIP)" aria-label="Download Complete Alignment Bundle (ZIP)">
-                            <span class="material-symbols-outlined text-[16px]">folder_zip</span>
+                        <button id="btn-download-zip" disabled class="px-1.5 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-secondary flex items-center gap-1" title="Download Complete Alignment Bundle (ZIP)" aria-label="Download Complete Alignment Bundle (ZIP)">
+                            <span class="material-symbols-outlined text-[15px]">folder_zip</span>
                             <span class="font-label-sm text-[11px]">ZIP</span>
+                        </button>
+                        <button id="btn-toggle-fullscreen" class="p-1.5 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors flex items-center" title="Toggle Fullscreen (F)" aria-label="Toggle Fullscreen">
+                            <span class="material-symbols-outlined text-[15px]">fullscreen</span>
                         </button>
                     </div>
                 </div>
             </div>
 
             <!-- 3D Canvas Area -->
-            <div id="3d-canvas-container" class="flex-grow relative bg-bg overflow-hidden min-h-[300px]">
+            <div id="3d-canvas-container" class="flex-grow relative z-10 bg-bg overflow-hidden min-h-[280px] rounded-b-lg">
                 <div id="viewer-canvas-3dmol" class="w-full h-full absolute inset-0 z-0"></div>
 
                 <!-- Loading indicator for single or superimposed 3D loads -->
@@ -360,19 +360,19 @@ export class Viewer3D {
                 </div>
 
                 <!-- HUD: dynamic per-structure / per-chain legend with visibility toggles -->
-                <div id="hud-structure-legend" class="viewer-hud-panel absolute top-4 left-4 bg-surface/95 border border-border px-3 py-1.5 rounded-md flex flex-col gap-1.5 z-10 max-w-[250px] max-h-[210px] overflow-y-auto"></div>
+                <div id="hud-structure-legend" class="viewer-hud-panel hidden absolute top-3 left-3 bg-surface/95 border border-border px-2.5 py-1.5 rounded-md flex flex-col gap-1 z-10 max-w-[235px] max-h-[195px] overflow-y-auto"></div>
 
-                <!-- HUD: RMSD or Single-Structure status -->
-                <div id="hud-rmsd-container" class="viewer-hud-panel absolute top-4 right-4 bg-surface/95 border border-border p-3 rounded-md flex flex-col items-end z-10 font-mono max-h-[220px] overflow-y-auto"></div>
+                <!-- HUD: RMSD readout (aligned multi-structure state only) -->
+                <div id="hud-rmsd-container" class="viewer-hud-panel hidden absolute top-3 right-3 bg-surface/95 border border-border px-3 py-2 rounded-md flex flex-col items-end z-10 font-mono max-h-[200px] overflow-y-auto"></div>
 
                 <!-- HUD: Color scale & molecular size legend (bottom-left) -->
                 <div id="hud-color-legend" class="viewer-hud-panel hidden absolute bottom-3 left-3 bg-surface/90 border border-border-subtle px-2.5 py-1.5 rounded-md z-10 max-w-[235px]"></div>
+            </div>
 
-                <!-- HUD: Guided Story Tour card (bottom-center/full) -->
-                <div id="hud-story-tour" class="hidden absolute inset-x-3 bottom-3 bg-surface/95 border border-accent/50 shadow-panel p-3.5 rounded-lg z-20 flex flex-col gap-2"></div>
-
-                <!-- HUD: Rich Residue Inspector + Break-a-Protein Playground (bottom) -->
-                <div id="hud-inspect-card" class="hidden absolute inset-x-3 bottom-3 bg-surface/95 border border-border shadow-panel p-3 rounded-lg z-20 flex flex-col gap-1.5"></div>
+            <!-- Docked Story Tour / Residue Inspector Drawer (below canvas so 3D protein & HUD stay unobstructed) -->
+            <div id="viewer-bottom-drawer" class="relative z-20 shrink-0 rounded-b-lg">
+                <div id="hud-story-tour" class="hidden bg-surface border-t border-accent/40 p-3.5 rounded-b-lg flex flex-col gap-2 max-h-[245px] overflow-y-auto"></div>
+                <div id="hud-inspect-card" class="hidden bg-surface border-t border-border p-3 rounded-b-lg flex flex-col gap-1.5 max-h-[245px] overflow-y-auto"></div>
             </div>
         `;
         this.element = div;
@@ -516,6 +516,62 @@ export class Viewer3D {
         });
 
         this._setupStudioControls();
+        this._wireDropdownDismiss();
+    }
+
+    _wireDropdownDismiss() {
+        const pickers = Array.from(this.element.querySelectorAll('details'));
+        pickers.forEach((picker) => {
+            picker.addEventListener('toggle', () => {
+                if (!picker.open) return;
+                pickers.forEach((other) => {
+                    if (other !== picker) other.open = false;
+                });
+            });
+        });
+
+        this._onDocClickClosePickers = (e) => {
+            if (!this.element) return;
+            pickers.forEach((picker) => {
+                if (picker.open && !picker.contains(e.target)) {
+                    picker.open = false;
+                }
+            });
+        };
+
+        this._onDocKeyClosePickers = (e) => {
+            if (e.key !== 'Escape' || !this.element) return;
+            pickers.forEach((picker) => { picker.open = false; });
+        };
+
+        document.addEventListener('click', this._onDocClickClosePickers);
+        document.addEventListener('keydown', this._onDocKeyClosePickers);
+    }
+
+    _syncBottomDrawer() {
+        const canvasContainer = this.element?.querySelector('[id="3d-canvas-container"]');
+        const tourSlot = this.element?.querySelector('#hud-story-tour');
+        const inspectCard = this.element?.querySelector('#hud-inspect-card');
+        const hasDrawerContent = Boolean(
+            (tourSlot && !tourSlot.classList.contains('hidden')) ||
+            (inspectCard && !inspectCard.classList.contains('hidden'))
+        );
+        if (canvasContainer) {
+            canvasContainer.classList.toggle('rounded-b-lg', !hasDrawerContent);
+        }
+        requestAnimationFrame(() => {
+            if (this.viewer) this.viewer.resize();
+        });
+    }
+
+    destroy() {
+        if (this._onDocClickClosePickers) {
+            document.removeEventListener('click', this._onDocClickClosePickers);
+        }
+        if (this._onDocKeyClosePickers) {
+            document.removeEventListener('keydown', this._onDocKeyClosePickers);
+        }
+        this._unsubscribeMode?.();
     }
 
     _setupStudioControls() {
@@ -1285,11 +1341,17 @@ export class Viewer3D {
         this._updateMorphButtonUI();
         this._updateDownloadButtonsUI();
         this._refreshColorLegend();
-        if (legend) legend.innerHTML = `<span class="font-label-sm text-label-sm text-muted font-mono">No structures loaded</span>`;
-        if (rmsdBox) rmsdBox.innerHTML = `
-            <span class="font-label-sm text-label-sm text-secondary uppercase">Global RMSD</span>
-            <span class="font-headline-md text-headline-md text-success font-semibold">-- Å</span>
-        `;
+        if (legend) {
+            legend.classList.add('hidden');
+            legend.innerHTML = `<span class="font-label-sm text-label-sm text-muted font-mono">No structures loaded</span>`;
+        }
+        if (rmsdBox) {
+            rmsdBox.classList.add('hidden');
+            rmsdBox.innerHTML = `
+                <span class="font-label-sm text-label-sm text-secondary uppercase">Global RMSD</span>
+                <span class="font-headline-md text-headline-md text-success font-semibold">-- Å</span>
+            `;
+        }
     }
 
     _renderHUD() {
@@ -1300,6 +1362,8 @@ export class Viewer3D {
         this._updateMorphButtonUI();
         this._updateDownloadButtonsUI();
         this._refreshColorLegend();
+        legend?.classList.remove('hidden');
+        rmsdBox?.classList.remove('hidden');
 
         legend.innerHTML = this.structures.map(s => {
             const key = `struct:${s.pdbId}:${s.mustangChain}`;
@@ -1567,6 +1631,7 @@ export class Viewer3D {
             onStepChange: (nextIdx) => this._applyTourStep(nextIdx),
             onExit: () => this.exitStoryTour(true),
         });
+        this._syncBottomDrawer();
     }
 
     exitStoryTour(restoreDefaultView = true) {
@@ -1577,6 +1642,7 @@ export class Viewer3D {
             slot.classList.add('hidden');
             slot.innerHTML = '';
         }
+        this._syncBottomDrawer();
         if (restoreDefaultView && this.viewer && this.structures.length > 0) {
             if (this.isSurfaceVisible) this.toggleSurface(false);
             this.resetCartoonStyles();
@@ -1601,9 +1667,16 @@ export class Viewer3D {
         if (heading) heading.textContent = '3D Structure Inspector';
 
         if (legend) {
+            legend.classList.remove('hidden');
+            const resSuffix = this.loadedResidueCount > 0
+                ? `<span class="font-mono text-[10px] text-muted">${this.loadedResidueCount.toLocaleString('en-US')} res</span>`
+                : '';
             if (this.singleModelChains.length > 1) {
                 legend.innerHTML = `
-                    <span class="font-mono text-[10px] text-secondary uppercase tracking-wider">${escapeHtml(pdbId)} · ${this.singleModelChains.length} Chains</span>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-mono text-[10px] text-secondary uppercase tracking-wider">${escapeHtml(pdbId)} · ${this.singleModelChains.length} Chains</span>
+                        ${resSuffix}
+                    </div>
                     ${this.singleModelChains.map((ch, idx) => {
                         const key = `chain:${ch}`;
                         const hidden = this.hiddenKeys.has(key);
@@ -1627,16 +1700,14 @@ export class Viewer3D {
                     <div class="flex items-center gap-2">
                         <div class="w-2 h-2 rounded-full shrink-0" style="background-color: ${colorForIndex(0)};"></div>
                         <span class="font-label-sm text-label-sm text-primary font-mono truncate">${escapeHtml(pdbId)}${chainSuffix}</span>
+                        ${resSuffix}
                     </div>
                 `;
             }
         }
         if (rmsdBox) {
-            const sub = this.loadedResidueCount > 0 ? `<span class="font-mono text-[10px] text-muted">${this.loadedResidueCount.toLocaleString('en-US')} residues</span>` : '';
-            rmsdBox.innerHTML = `
-                <span class="font-label-sm text-label-sm text-accent uppercase">Single Structure</span>
-                ${sub}
-            `;
+            rmsdBox.classList.add('hidden');
+            rmsdBox.innerHTML = '';
         }
         this._updateMorphButtonUI();
         this._updateDownloadButtonsUI();
@@ -1839,10 +1910,12 @@ export class Viewer3D {
             onClose: () => {
                 this.lastInspectedAtom = null;
                 this._clearInspectLabel();
+                this._syncBottomDrawer();
                 this.viewer?.render();
             },
             onFetchClinvar: this.onFetchClinvar,
         });
+        this._syncBottomDrawer();
     }
 
     _hideInspectorOverlay() {
@@ -1852,6 +1925,7 @@ export class Viewer3D {
             card.classList.add('hidden');
             card.innerHTML = '';
         }
+        this._syncBottomDrawer();
     }
 
     _clearInspectLabel() {

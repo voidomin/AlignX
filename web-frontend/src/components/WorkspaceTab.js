@@ -63,8 +63,10 @@ export class WorkspaceTab {
         this.isSharedView = Boolean(props.isSharedView);
         this._unsubscribeMode = onExperienceModeChange(() => {
             if (this.element) {
+                this.activeShowcaseTab = getExperienceMode() === 'explorer' ? 'tours' : 'demos';
                 this._syncExperienceModeVisibility();
                 this._renderWorkflowGuide();
+                this._syncShowcaseTabsUI();
             }
         });
         this.element = null;
@@ -74,6 +76,7 @@ export class WorkspaceTab {
         this.batchInputVisible = false;
         this.predictInputVisible = false;
         this.isPredicting = false;
+        this.activeShowcaseTab = getExperienceMode() === 'explorer' ? 'tours' : 'demos';
         this.discoveryPanelVisible = false;
         this.discoveryPanel = new DiscoveryPanel({
             onClose: () => this.hideDiscoveryPanel(),
@@ -109,38 +112,39 @@ export class WorkspaceTab {
                 <span id="workspace-pdb-count-badge" class="font-label-sm text-label-sm text-secondary">0 Proteins</span>
             </header>
 
-            <div class="section-body flex flex-col gap-6">
-                <div id="workspace-workflow-guide" class="flex flex-col gap-1 px-4 py-3 rounded-lg bg-surface-raised border border-border-subtle">
+            <div class="section-body flex flex-col gap-4">
+                <div id="workspace-workflow-guide" class="flex flex-col gap-0.5 px-3.5 py-2.5 rounded-lg bg-surface-raised border border-border-subtle">
                     <!-- Dynamic step guidance populated by _renderWorkflowGuide() -->
                 </div>
 
-                <div class="flex flex-col gap-3">
+                <div class="flex flex-col gap-2.5">
                     <div class="flex gap-2 relative">
                         <input id="workspace-add-pdb-input" type="text" placeholder="Search by name (e.g. jellyfish, insulin, caffeine) or enter PDB / AF- ID" aria-label="Search by protein name or enter PDB ID, AF- / SM- / ESM- accession" class="flex-grow bg-surface-raised border border-border rounded-md px-3 py-1.5 text-body-sm text-primary focus:outline-none focus:border-accent font-mono" autocomplete="off"/>
                         <button id="workspace-add-pdb-btn" class="btn-secondary px-4 py-1.5 rounded-md font-label-md text-label-md">Add / Search</button>
                     </div>
-                    <p class="font-body-sm text-[11px] text-muted">
-                        Type an everyday topic (<span class="text-secondary">glowing jellyfish, sickle cell, caffeine</span>) or an ID: <span class="font-mono text-secondary">4RLT</span> &middot; <span class="font-mono text-secondary">AF-P69905-F1</span> &middot; <span class="font-mono text-secondary">SM-P69905</span> &middot; <span class="font-mono text-secondary">ESM-MGYP...</span>
-                    </p>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <p class="font-body-sm text-[11px] text-muted">
+                            Try <span class="text-secondary">jellyfish</span>, <span class="text-secondary">caffeine</span>, or <span class="font-mono text-secondary">4RLT · AF-P69905-F1</span>
+                        </p>
+                        <div id="workspace-input-mode-bar" class="flex flex-wrap items-center gap-1.5">
+                            <button id="workspace-toggle-batch-add-btn" type="button" aria-expanded="${this.batchInputVisible}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
+                                <span class="material-symbols-outlined text-[14px]">playlist_add</span>
+                                <span>Paste IDs</span>
+                            </button>
+                            <button id="workspace-upload-structure-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
+                                <span class="material-symbols-outlined text-[14px]">upload_file</span>
+                                <span>Upload .pdb / .cif</span>
+                            </button>
+                            <input id="workspace-upload-structure-input" type="file" accept=".pdb,.ent,.cif" aria-label="Upload a structure file" class="hidden"/>
+                            <button id="workspace-toggle-predict-btn" type="button" aria-expanded="${this.predictInputVisible}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
+                                <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
+                                <span>Predict (ESMFold)</span>
+                            </button>
+                        </div>
+                    </div>
                     <span id="workspace-input-feedback" class="hidden font-body-sm text-[11px] text-warning"></span>
                     <div id="workspace-add-pdb-suggestions" class="flex flex-wrap gap-2"></div>
                     <div id="workspace-text-search-results" class="hidden flex-col gap-2 p-3 rounded-lg bg-surface-raised border border-border-subtle"></div>
-
-                    <div id="workspace-input-mode-bar" class="flex flex-wrap items-center gap-2">
-                        <button id="workspace-toggle-batch-add-btn" type="button" aria-expanded="${this.batchInputVisible}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-raised font-label-sm text-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
-                            <span class="material-symbols-outlined text-[15px]">playlist_add</span>
-                            <span>Paste multiple IDs</span>
-                        </button>
-                        <button id="workspace-upload-structure-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-raised font-label-sm text-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
-                            <span class="material-symbols-outlined text-[15px]">upload_file</span>
-                            <span>Upload structure file (.pdb / .cif)</span>
-                        </button>
-                        <input id="workspace-upload-structure-input" type="file" accept=".pdb,.ent,.cif" aria-label="Upload a structure file" class="hidden"/>
-                        <button id="workspace-toggle-predict-btn" type="button" aria-expanded="${this.predictInputVisible}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-raised font-label-sm text-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
-                            <span class="material-symbols-outlined text-[15px]">auto_awesome</span>
-                            <span>Predict from sequence (ESMFold)</span>
-                        </button>
-                    </div>
                     <span id="workspace-upload-structure-feedback" class="font-body-sm text-[11px] text-secondary"></span>
 
                     <div id="workspace-batch-add-container" class="flex flex-col gap-2 p-3 rounded-md bg-surface-raised border border-border-subtle ${this.batchInputVisible ? '' : 'hidden'}">
@@ -536,10 +540,36 @@ export class WorkspaceTab {
     _syncExperienceModeVisibility() {
         if (!this.element) return;
         const isExplorer = getExperienceMode() === 'explorer';
+        const hideDisclosures = isExplorer || this.selectedPDBs.length === 0;
         ['#workspace-parameters-disclosure', '#workspace-qc-disclosure', '#workspace-screen-disclosure'].forEach(sel => {
             const el = this.element.querySelector(sel);
-            if (el) el.classList.toggle('hidden', isExplorer);
+            if (el) el.classList.toggle('hidden', hideDisclosures);
         });
+    }
+
+    _syncShowcaseTabsUI() {
+        if (!this.element) return;
+        const demosPanel = this.element.querySelector('#workspace-quick-start');
+        const toursPanel = this.element.querySelector('#workspace-story-tours');
+        const demosTabBtn = this.element.querySelector('#showcase-tab-demos');
+        const toursTabBtn = this.element.querySelector('#showcase-tab-tours');
+        const showTours = this.activeShowcaseTab === 'tours';
+
+        if (demosPanel) demosPanel.classList.toggle('hidden', showTours);
+        if (toursPanel) toursPanel.classList.toggle('hidden', !showTours);
+
+        const activeCls = ['bg-accent-muted', 'text-accent', 'border-accent/40'];
+        const idleCls = ['text-secondary', 'hover:text-primary', 'border-transparent'];
+        if (demosTabBtn) {
+            demosTabBtn.setAttribute('aria-selected', String(!showTours));
+            activeCls.forEach(c => demosTabBtn.classList.toggle(c, !showTours));
+            idleCls.forEach(c => demosTabBtn.classList.toggle(c, showTours));
+        }
+        if (toursTabBtn) {
+            toursTabBtn.setAttribute('aria-selected', String(showTours));
+            activeCls.forEach(c => toursTabBtn.classList.toggle(c, showTours));
+            idleCls.forEach(c => toursTabBtn.classList.toggle(c, !showTours));
+        }
     }
 
     _renderWorkflowGuide() {
@@ -671,6 +701,7 @@ export class WorkspaceTab {
         if (!this.element) return;
 
         this._renderWorkflowGuide();
+        this._syncExperienceModeVisibility();
 
         const badge = this.element.querySelector('#workspace-pdb-count-badge');
         badge.innerText = `${this.selectedPDBs.length} Protein${this.selectedPDBs.length !== 1 ? 's' : ''}`;
@@ -701,23 +732,40 @@ export class WorkspaceTab {
         container.innerHTML = "";
         if (this.selectedPDBs.length === 0) {
             container.innerHTML = `
-                <div class="flex flex-col items-center gap-5 py-4 text-center max-w-3xl mx-auto w-full">
-                    <div class="flex flex-col items-center gap-1 w-full">
-                        <span class="font-headline-sm text-headline-sm font-semibold text-primary flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-[20px] text-accent">auto_stories</span>
-                            Interactive 3D Story Tours (Ages 8 to PhD)
-                        </span>
-                        <span class="text-secondary font-body-sm">Fly inside famous molecules step-by-step with guided 3D camera chapters:</span>
-                        <div id="workspace-story-tours" class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left mt-2"></div>
+                <div id="workspace-showcase-section" class="flex flex-col gap-3 py-2 w-full">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border-subtle">
+                        <div class="flex flex-col gap-0.5 text-left">
+                            <span class="font-headline-sm text-headline-sm font-semibold text-primary flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[18px] text-accent">explore</span>
+                                Explore Showcase
+                            </span>
+                            <span class="font-body-sm text-[11px] text-muted">Add a structure to analyze it on its own, or 2+ to align them — or pick a showcase:</span>
+                        </div>
+                        <div class="inline-flex items-center p-0.5 rounded-md bg-surface-raised border border-border-subtle gap-0.5" role="tablist" aria-label="Showcase views">
+                            <button type="button" id="showcase-tab-demos" role="tab" aria-selected="true" class="px-2.5 py-1 rounded text-[11px] font-label-sm border transition-colors inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">compare</span>
+                                Compare Demos (${QUICK_START_EXAMPLES.length})
+                            </button>
+                            <button type="button" id="showcase-tab-tours" role="tab" aria-selected="false" class="px-2.5 py-1 rounded text-[11px] font-label-sm border transition-colors inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">auto_stories</span>
+                                3D Story Tours (${STORY_TOURS.length})
+                            </button>
+                        </div>
                     </div>
-                    <div class="flex flex-col items-center gap-1 w-full pt-3 border-t border-border-subtle">
-                        <span class="font-headline-sm text-headline-sm font-semibold text-primary">Explore Curated Showcase Demos</span>
-                        <span class="text-secondary font-body-sm">Add a structure to analyze it on its own, or 2+ to align them &mdash; or click an example below to instantly populate:</span>
-                    </div>
-                    <div id="workspace-quick-start" class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left"></div>
+                    <div id="workspace-quick-start" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left"></div>
+                    <div id="workspace-story-tours" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left"></div>
                 </div>
             `;
+            container.querySelector('#showcase-tab-demos')?.addEventListener('click', () => {
+                this.activeShowcaseTab = 'demos';
+                this._syncShowcaseTabsUI();
+            });
+            container.querySelector('#showcase-tab-tours')?.addEventListener('click', () => {
+                this.activeShowcaseTab = 'tours';
+                this._syncShowcaseTabsUI();
+            });
             this._renderStoryToursSection(container);
+            this._syncShowcaseTabsUI();
             if (!this.isSharedView && !getOnboardingDismissed()) {
                 const hint = document.createElement('div');
                 hint.id = 'workspace-onboarding-hint';

@@ -2,6 +2,13 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.1]
+
+UI/UX De-Clutter & 3D Viewer Layering Fix:
+- **Fixed 3D Popover Clipping & Z-Index Layering**: switched the `Viewer3D` outer panel from `overflow-hidden` to `overflow-visible`, raised the toolbar stacking context (`relative z-40` with `z-50` dropdown menus) above `[id="3d-canvas-container"]` (`z-10`), anchored `#viewer-column` (`relative z-20`) cleanly above `#tab-content-pane` (`z-10`), and added mutual-exclusion, outside-click, and `Escape` dismissal across both `Viewer3D` and `TopBar` dropdown pickers.
+- **Unobstructed 3D Viewport (Docked Drawer & Calm HUD)**: moved `#hud-story-tour` and `#hud-inspect-card` out of the WebGL canvas overlay into a docked `#viewer-bottom-drawer` below the canvas with automatic `viewer.resize()` recalculation so overlays never cover the 3D protein or `#hud-color-legend`; hid empty/idle HUD corner boxes and the `-- Å` RMSD panel when no superposition is active.
+- **De-Cluttered Workspace & TopBar**: consolidated the empty-state 8-card Showcase wall into a tabbed `Explore Showcase` view (`Compare Demos` vs `3D Story Tours`, auto-selecting Story Tours in Explorer mode), hid advanced parameter/QC/batch-screen disclosures when `0 Proteins` are loaded, and streamlined TopBar spacing and responsive stage labels for laptop viewports.
+
 ## [4.0.0]
 
 Universal 3D Molecular Studio, True Single-Protein & Large-Structure Support, and the Ages-8-to-PhD Experience Suite:
