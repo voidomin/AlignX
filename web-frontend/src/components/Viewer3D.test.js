@@ -1510,5 +1510,50 @@ describe('Viewer3D', () => {
             v.element.querySelector('#story-tour-close-btn').click();
             expect(v.activeTour).toBeNull();
         });
+
+        it('keeps outer viewer overflow-visible, toolbar above canvas, and docks tour/inspect drawers below canvas', async () => {
+            const v = makeViewer();
+            document.body.appendChild(v.element);
+
+            expect(v.element.className).toContain('overflow-visible');
+            expect(v.element.querySelector('#viewer-toolbar').className).toContain('z-40');
+            expect(v.element.querySelector('[id="3d-canvas-container"]').className).toContain('z-10');
+
+            // Empty HUD hides both corner legends to avoid idle clutter
+            expect(v.element.querySelector('#hud-structure-legend').classList.contains('hidden')).toBe(true);
+            expect(v.element.querySelector('#hud-rmsd-container').classList.contains('hidden')).toBe(true);
+
+            // Tour drawer sits inside #viewer-bottom-drawer outside canvas container
+            const drawer = v.element.querySelector('#viewer-bottom-drawer');
+            expect(drawer.querySelector('#hud-story-tour')).not.toBeNull();
+            expect(drawer.querySelector('#hud-inspect-card')).not.toBeNull();
+
+            // Opening a second dropdown closes the first; outside click & Escape close open pickers
+            const stylePicker = v.element.querySelector('#viewer-style-picker');
+            const colorPicker = v.element.querySelector('#viewer-colorscheme-picker');
+            stylePicker.open = true;
+            stylePicker.dispatchEvent(new Event('toggle'));
+            expect(stylePicker.open).toBe(true);
+
+            colorPicker.open = true;
+            colorPicker.dispatchEvent(new Event('toggle'));
+            expect(stylePicker.open).toBe(false);
+            expect(colorPicker.open).toBe(true);
+
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            expect(colorPicker.open).toBe(false);
+
+            stylePicker.open = true;
+            document.body.click();
+            expect(stylePicker.open).toBe(false);
+
+            // Single-structure keeps RMSD box hidden while showing legend
+            await v.loadSingleStructure('1EMA');
+            expect(v.element.querySelector('#hud-structure-legend').classList.contains('hidden')).toBe(false);
+            expect(v.element.querySelector('#hud-rmsd-container').classList.contains('hidden')).toBe(true);
+
+            v.destroy();
+            v.element.remove();
+        });
     });
 });

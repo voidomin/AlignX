@@ -298,5 +298,32 @@ describe('TopBar', () => {
             expect(bar.element.querySelector('#topbar-experience-label').textContent).toBe('Researcher');
             localStorage.clear();
         });
+
+        it('closes sibling header pickers mutually and dismisses them on Escape or outside click', () => {
+            const bar = makeBar();
+            document.body.appendChild(bar.render());
+
+            const expPicker = bar.element.querySelector('#topbar-experience-picker');
+            const sysPicker = bar.element.querySelector('#topbar-system-disclosure');
+
+            expPicker.open = true;
+            expPicker.dispatchEvent(new Event('toggle'));
+            expect(expPicker.open).toBe(true);
+
+            sysPicker.open = true;
+            sysPicker.dispatchEvent(new Event('toggle'));
+            expect(expPicker.open).toBe(false);
+            expect(sysPicker.open).toBe(true);
+
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            expect(sysPicker.open).toBe(false);
+
+            expPicker.open = true;
+            document.body.click();
+            expect(expPicker.open).toBe(false);
+
+            bar.destroy();
+            bar.element.remove();
+        });
     });
 });

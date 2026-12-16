@@ -1417,5 +1417,33 @@ describe('WorkspaceTab', () => {
             expect(largeTab.element.textContent).toContain('Large complex');
             expect(largeTab.element.textContent).toContain('mmCIF');
         });
+
+        it('hides advanced disclosures in empty state and toggles Showcase between Compare Demos and Story Tours', () => {
+            const emptyTab = makeTab();
+            emptyTab.render();
+
+            expect(emptyTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(true);
+            expect(emptyTab.element.querySelector('#workspace-qc-disclosure').classList.contains('hidden')).toBe(true);
+            expect(emptyTab.element.querySelector('#workspace-screen-disclosure').classList.contains('hidden')).toBe(true);
+
+            const demosPanel = emptyTab.element.querySelector('#workspace-quick-start');
+            const toursPanel = emptyTab.element.querySelector('#workspace-story-tours');
+            expect(demosPanel.classList.contains('hidden')).toBe(false);
+            expect(toursPanel.classList.contains('hidden')).toBe(true);
+
+            emptyTab.element.querySelector('#showcase-tab-tours').click();
+            expect(demosPanel.classList.contains('hidden')).toBe(true);
+            expect(toursPanel.classList.contains('hidden')).toBe(false);
+
+            emptyTab.element.querySelector('#showcase-tab-demos').click();
+            expect(demosPanel.classList.contains('hidden')).toBe(false);
+            expect(toursPanel.classList.contains('hidden')).toBe(true);
+
+            const populatedTab = makeTab({ selectedPDBs: ['4RLT'] });
+            populatedTab.render();
+            expect(populatedTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(false);
+            expect(populatedTab.element.querySelector('#workspace-qc-disclosure').classList.contains('hidden')).toBe(false);
+            expect(populatedTab.element.querySelector('#workspace-screen-disclosure').classList.contains('hidden')).toBe(false);
+        });
     });
 });

@@ -77,8 +77,8 @@ export class TopBar {
                     <nav id="topbar-tabs" role="tablist" class="flex items-center gap-1 min-w-0 overflow-x-auto scroll-smooth">
                         ${TABS.map((t, i) => `
                             ${i > 0 && t.group !== TABS[i - 1].group ? '<div class="w-px h-5 bg-border-subtle mx-1.5 shrink-0" aria-hidden="true"></div>' : ''}
-                            ${t.stageLabel ? `<span data-group-label="${t.group}" class="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-muted select-none whitespace-nowrap" aria-hidden="true">${t.stageLabel}</span>` : ''}
-                            <button data-tab="${t.key}" role="tab" class="tab-trigger px-3 py-1.5 rounded-md font-label-md text-label-md whitespace-nowrap transition-colors" aria-selected="${t.key === 'workspace'}" tabindex="${t.key === 'workspace' ? '0' : '-1'}">${t.label}</button>
+                            ${t.stageLabel ? `<span data-group-label="${t.group}" class="hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-muted select-none whitespace-nowrap" aria-hidden="true">${t.stageLabel}</span>` : ''}
+                            <button data-tab="${t.key}" role="tab" class="tab-trigger px-2.5 py-1.5 rounded-md font-label-md text-label-md whitespace-nowrap transition-colors" aria-selected="${t.key === 'workspace'}" tabindex="${t.key === 'workspace' ? '0' : '-1'}">${t.label}</button>
                         `).join('')}
                     </nav>
                     <button id="topbar-scroll-right" class="hidden shrink-0 w-8 h-8 items-center justify-center rounded-md bg-surface border border-border-subtle text-secondary hover:text-primary transition-colors ml-1" title="Scroll tabs right" aria-label="Scroll tabs right">
@@ -86,14 +86,14 @@ export class TopBar {
                     </button>
                 </div>
 
-                <div class="flex items-center flex-wrap lg:flex-nowrap gap-2 shrink-0 font-mono text-label-sm">
+                <div class="flex items-center flex-wrap lg:flex-nowrap gap-1.5 shrink-0 font-mono text-label-sm">
                     <details id="topbar-experience-picker" class="relative group">
-                        <summary class="btn-secondary px-2.5 py-1.5 rounded-md font-label-md text-label-md inline-flex items-center gap-1 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Switch Experience Lens (Ages 8+ Explorer, Student Lab, or PhD Researcher)">
+                        <summary class="btn-secondary px-2 py-1.5 rounded-md font-label-sm text-label-sm inline-flex items-center gap-1 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Switch Experience Lens (Ages 8+ Explorer, Student Lab, or PhD Researcher)">
                             <span id="topbar-experience-icon" class="material-symbols-outlined text-[15px] text-accent">school</span>
                             <span id="topbar-experience-label">Student</span>
                             <span class="material-symbols-outlined text-[14px] text-secondary transition-transform group-open:rotate-180">expand_more</span>
                         </summary>
-                        <div class="absolute right-0 mt-1.5 w-72 p-2 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-1 font-body-sm">
+                        <div class="absolute left-0 lg:left-auto lg:right-0 mt-1.5 w-72 max-w-[calc(100vw-2rem)] p-2 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-1 font-body-sm">
                             <span class="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-secondary">Experience Lens</span>
                             ${EXPERIENCE_MODES.map(m => `
                                 <button type="button" data-exp-mode="${m.key}" class="topbar-exp-option text-left p-2 rounded-md hover:bg-surface-raised transition-colors flex flex-col gap-0.5">
@@ -109,20 +109,20 @@ export class TopBar {
                             `).join('')}
                         </div>
                     </details>
-                    <button id="topbar-glossary-btn" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-md text-label-md inline-flex items-center gap-1" title="Open Student Lab Guide &amp; Rosetta Stone Metric Glossary">
+                    <button id="topbar-glossary-btn" class="btn-secondary px-2 py-1.5 rounded-md font-label-sm text-label-sm inline-flex items-center gap-1" title="Open Student Lab Guide &amp; Rosetta Stone Metric Glossary" aria-label="Student Lab Guide and Metric Glossary">
                         <span class="material-symbols-outlined text-[15px] text-accent">school</span>
-                        <span>Lab Guide</span>
+                        <span class="hidden 2xl:inline">Lab Guide</span>
                     </button>
-                    <button id="topbar-shortcuts-btn" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-md text-label-md inline-flex items-center gap-1" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">
+                    <button id="topbar-shortcuts-btn" class="btn-secondary px-2 py-1.5 rounded-md font-label-sm text-label-sm inline-flex items-center gap-0.5" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">
                         <span class="material-symbols-outlined text-[15px] text-secondary">keyboard</span>
                         <span class="font-mono text-[11px] text-muted">?</span>
                     </button>
-                    <button id="topbar-new-ws-btn" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">New Workspace</button>
-                    <button id="topbar-export-btn" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Export</button>
+                    <button id="topbar-new-ws-btn" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-sm text-label-sm">New Workspace</button>
+                    <button id="topbar-export-btn" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-sm text-label-sm">Export</button>
                     <details id="topbar-system-disclosure" class="relative group">
-                        <summary class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface-raised border border-border-subtle text-[11px] text-secondary hover:text-primary cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Engine health, memory diagnostics &amp; desktop edition">
+                        <summary class="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-surface-raised border border-border-subtle text-[11px] text-secondary hover:text-primary cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Engine health, memory diagnostics &amp; desktop edition">
                             <span id="topbar-health-dot" class="w-2 h-2 rounded-full bg-secondary shrink-0" aria-hidden="true"></span>
-                            <span>System</span>
+                            <span class="hidden xl:inline">System</span>
                             <span class="material-symbols-outlined text-[14px] transition-transform group-open:rotate-180">expand_more</span>
                         </summary>
                         <div class="absolute right-0 mt-1.5 w-72 p-3 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-2.5 text-[11px]">
@@ -244,6 +244,32 @@ export class TopBar {
                 freeBtn.disabled = false;
             }
         });
+
+        this._wireDropdownDismiss();
+    }
+
+    _wireDropdownDismiss() {
+        const pickers = Array.from(this.element.querySelectorAll('details'));
+        pickers.forEach((picker) => {
+            picker.addEventListener('toggle', () => {
+                if (!picker.open) return;
+                pickers.forEach((other) => {
+                    if (other !== picker) other.open = false;
+                });
+            });
+        });
+        this._onDocClickClose = (e) => {
+            if (!this.element) return;
+            pickers.forEach((picker) => {
+                if (picker.open && !picker.contains(e.target)) picker.open = false;
+            });
+        };
+        this._onDocKeyClose = (e) => {
+            if (e.key !== 'Escape' || !this.element) return;
+            pickers.forEach((picker) => { picker.open = false; });
+        };
+        document.addEventListener('click', this._onDocClickClose);
+        document.addEventListener('keydown', this._onDocKeyClose);
     }
 
     switchTab(tab) {
@@ -265,7 +291,7 @@ export class TopBar {
             const stateClass = isActive
                 ? 'bg-accent-muted text-accent'
                 : `text-secondary hover:text-primary${isResultsPending ? ' opacity-75' : ''}`;
-            btn.className = `tab-trigger px-3 py-1.5 rounded-md font-label-md text-label-md whitespace-nowrap transition-colors ${stateClass}`;
+            btn.className = `tab-trigger px-2.5 py-1.5 rounded-md font-label-md text-label-md whitespace-nowrap transition-colors ${stateClass}`;
             btn.setAttribute('aria-selected', String(isActive));
             btn.tabIndex = isActive ? 0 : -1;
             if (isResultsPending && !isActive) {
@@ -353,6 +379,13 @@ export class TopBar {
         if (this._updateScrollArrows) {
             window.removeEventListener('resize', this._updateScrollArrows);
         }
+        if (this._onDocClickClose) {
+            document.removeEventListener('click', this._onDocClickClose);
+        }
+        if (this._onDocKeyClose) {
+            document.removeEventListener('keydown', this._onDocKeyClose);
+        }
+        this._unsubscribeMode?.();
         clearTimeout(this.initialPollTimeout);
         clearInterval(this.memoryInterval);
     }
