@@ -32,6 +32,7 @@ import {
 
 class App {
     static MAX_PROTEINS = 20; // matches config.yaml's core.max_proteins default
+    _standaloneLigandToken = 0;
 
     constructor() {
         this.selectedPDBs = [];
@@ -42,7 +43,6 @@ class App {
         this.currentLigands = [];
         this.isAligning = false;
         this.maxProteins = App.MAX_PROTEINS;
-        this._standaloneLigandToken = 0;
 
         // Visual figs cached
         this.heatmapFig = null;
@@ -259,69 +259,46 @@ class App {
         }
     }
 
+    _handleShortcutKey(e, tabKeys) {
+        const key = e.key.toLowerCase();
+        if (key === '?' || (key === '/' && e.shiftKey)) {
+            showShortcutsModal();
+            return true;
+        }
+        const actions = {
+            h: () => showGlossaryModal(),
+            r: () => (this.viewer3D?.resetView ? this.viewer3D.resetView() : this.viewer3D?.setCameraPreset('center')),
+            s: () => this.viewer3D?.toggleSpin(),
+            m: () => this.viewer3D?.toggleMeasureMode(),
+            f: () => this.viewer3D?.element?.querySelector('#btn-toggle-fullscreen')?.click(),
+        };
+        if (actions[key]) {
+            actions[key]();
+            return true;
+        }
+        const num = Number.parseInt(e.key, 10);
+        const tabKey = num >= 1 && num <= 9 ? tabKeys[num - 1] : null;
+        if (tabKey) {
+            this.switchTab(tabKey);
+            return true;
+        }
+        return false;
+    }
+
     setupGlobalKeyboardShortcuts() {
         const TAB_KEYS = ['workspace', 'ligands', 'sequence', 'analytics', 'clusters', 'comparison', 'history', 'dashboard', 'settings'];
 
         window.addEventListener('keydown', (e) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) {
-                return;
-            }
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (document.querySelector('#shortcuts-modal-overlay, #rosetta-glossary-modal, #export-studio-modal, #desktop-download-modal, #structscope-confirm-modal')) {
                 return;
             }
-            const target = e.target;
-            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
                 return;
             }
-
-            if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+            if (this._handleShortcutKey(e, TAB_KEYS)) {
                 e.preventDefault();
-                showShortcutsModal();
-                return;
-            }
-
-            if (e.key === 'h' || e.key === 'H') {
-                e.preventDefault();
-                showGlossaryModal();
-                return;
-            }
-
-            if (e.key === 'r' || e.key === 'R') {
-                e.preventDefault();
-                if (this.viewer3D?.resetView) {
-                    this.viewer3D.resetView();
-                } else {
-                    this.viewer3D?.setCameraPreset('center');
-                }
-                return;
-            }
-
-            if (e.key === 's' || e.key === 'S') {
-                e.preventDefault();
-                this.viewer3D?.toggleSpin();
-                return;
-            }
-
-            if (e.key === 'm' || e.key === 'M') {
-                e.preventDefault();
-                this.viewer3D?.toggleMeasureMode();
-                return;
-            }
-
-            if (e.key === 'f' || e.key === 'F') {
-                e.preventDefault();
-                const fsBtn = this.viewer3D?.element?.querySelector('#btn-toggle-fullscreen');
-                fsBtn?.click();
-                return;
-            }
-
-            if (e.key >= '1' && e.key <= '9') {
-                const idx = Number.parseInt(e.key, 10) - 1;
-                const tabKey = TAB_KEYS[idx];
-                if (tabKey) {
-                    e.preventDefault();
-                    this.switchTab(tabKey);
-                }
             }
         });
     }
@@ -861,6 +838,11 @@ class App {
     }
 }
 
-// Bootstrap Application
-const app = new App();
-app.render(document.getElementById('app'));
+export { App };
+
+// Bootstrap Application when mounted in browser
+const mountEl = typeof document !== 'undefined' ? document.getElementById('app') : null;
+if (mountEl) {
+    const app = new App();
+    app.render(mountEl);
+}

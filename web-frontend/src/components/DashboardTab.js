@@ -189,38 +189,47 @@ export class DashboardTab {
 
     async loadDashboardData() {
         if (!this.element) return;
+        await Promise.all([
+            this._loadEngineHealth(),
+            this._loadMemoryCard(),
+            this._loadStatsCards(),
+            this._loadRecentActivity(),
+        ]);
+    }
 
+    async _loadEngineHealth() {
+        const engineEl = this.element?.querySelector('#dashboard-engine-status');
+        if (!engineEl) return;
         try {
             const health = await fetchHealth();
-            const engineEl = this.element.querySelector('#dashboard-engine-status');
-            if (engineEl) {
-                if (health.mustang_installed) {
-                    const via = health.mustang_backend === 'wsl' ? 'WSL' : 'Native';
-                    engineEl.textContent = `Mustang (${via})`;
-                    engineEl.className = 'font-mono text-success font-semibold';
-                } else {
-                    engineEl.textContent = 'Mustang Unavailable';
-                    engineEl.className = 'font-mono text-warning font-semibold';
-                }
+            if (health.mustang_installed) {
+                const via = health.mustang_backend === 'wsl' ? 'WSL' : 'Native';
+                engineEl.textContent = `Mustang (${via})`;
+                engineEl.className = 'font-mono text-success font-semibold';
+            } else {
+                engineEl.textContent = 'Mustang Unavailable';
+                engineEl.className = 'font-mono text-warning font-semibold';
             }
         } catch {
-            const engineEl = this.element.querySelector('#dashboard-engine-status');
-            if (engineEl) {
-                engineEl.textContent = 'Offline / Unreachable';
-                engineEl.className = 'font-mono text-error font-semibold';
-            }
+            engineEl.textContent = 'Offline / Unreachable';
+            engineEl.className = 'font-mono text-error font-semibold';
         }
+    }
 
+    async _loadMemoryCard() {
+        const memEl = this.element?.querySelector('#dashboard-memory-status');
+        if (!memEl) return;
         try {
             const mem = await fetchMemoryStats();
-            const memEl = this.element.querySelector('#dashboard-memory-status');
-            if (memEl && mem.ram_mb) {
+            if (mem.ram_mb) {
                 memEl.textContent = `${mem.ram_mb.toFixed(1)} MB`;
             }
         } catch {
             // ignore
         }
+    }
 
+    async _loadStatsCards() {
         try {
             const stats = await fetchStats();
             this.element.querySelector('#stat-total-runs').textContent = stats.total_runs ?? 0;
@@ -229,7 +238,9 @@ export class DashboardTab {
         } catch (err) {
             console.error("Failed to load dashboard stats:", err);
         }
+    }
 
+    async _loadRecentActivity() {
         const recentContainer = this.element.querySelector('#dashboard-recent-runs');
         try {
             const data = await fetchHistory(RECENT_RUNS_LIMIT, 0);

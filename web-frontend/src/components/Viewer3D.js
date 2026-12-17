@@ -705,18 +705,17 @@ export class Viewer3D {
     _getModelHalfSpan() {
         const model = this.viewer?.getModel?.();
         const atoms = model?.selectedAtoms?.({}) || [];
-        if (atoms.length === 0) return 50;
         let minX = Infinity, maxX = -Infinity;
         let minY = Infinity, maxY = -Infinity;
         let minZ = Infinity, maxZ = -Infinity;
         for (const a of atoms) {
             if (typeof a.x !== 'number') continue;
-            if (a.x < minX) minX = a.x;
-            if (a.x > maxX) maxX = a.x;
-            if (a.y < minY) minY = a.y;
-            if (a.y > maxY) maxY = a.y;
-            if (a.z < minZ) minZ = a.z;
-            if (a.z > maxZ) maxZ = a.z;
+            minX = Math.min(minX, a.x);
+            maxX = Math.max(maxX, a.x);
+            minY = Math.min(minY, a.y);
+            maxY = Math.max(maxY, a.y);
+            minZ = Math.min(minZ, a.z);
+            maxZ = Math.max(maxZ, a.z);
         }
         if (!Number.isFinite(minX)) return 50;
         return Math.max(15, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.55);
@@ -1178,7 +1177,7 @@ export class Viewer3D {
 
         const { min, max } = this._computeRange(values);
         const upper = max <= 1.01 ? 1 : 100;
-        const lower = min < 0 ? min : 0;
+        const lower = Math.min(min, 0);
         return { colorscheme: { prop: 'b', gradient: 'roygb', min: lower, max: Math.max(lower + 0.01, upper) } };
     }
 

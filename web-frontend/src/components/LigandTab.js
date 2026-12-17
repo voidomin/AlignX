@@ -3,6 +3,11 @@ import { buildContactRow, render2DInteractionMap, isHydrophobicResidue } from '.
 import { renderRosettaTooltip } from '../utils/rosettaStone';
 
 export class LigandTab {
+    _switchToken = 0;
+    _interactionToken = 0;
+    _chemToken = 0;
+    _prankwebToken = 0;
+
     constructor(props) {
         this.selectedPDBs = props.selectedPDBs || [];
         this.currentRunId = props.currentRunId;
@@ -18,10 +23,6 @@ export class LigandTab {
         this.availableChains = [];
         this.pocketColorMode = 'default';
         this.lastContacts = [];
-        this._switchToken = 0;
-        this._interactionToken = 0;
-        this._chemToken = 0;
-        this._prankwebToken = 0;
     }
 
     render() {

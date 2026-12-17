@@ -411,6 +411,32 @@ export class SequenceTab {
         reportLink.href = getAlignmentReportUrl(this.currentRunId, allChecked ? null : selected);
     }
 
+    _restoreCachedToolsUI() {
+        const motifInput = this.element.querySelector('#motif-search-input');
+        if (motifInput) motifInput.value = this._cachedMotifQuery;
+        if (this.motifMatches != null) this.renderMotifResults();
+        if (this._cachedClustalFasta) this.renderClustalOmegaResult(this._cachedClustalFasta);
+        if (this._cachedConservation) {
+            const { header, profile, numHits } = this._cachedConservation;
+            this.renderConservationResult(header, profile, numHits);
+        }
+    }
+
+    _clearToolsUI() {
+        const motifInput = this.element.querySelector('#motif-search-input');
+        const motifBox = this.element.querySelector('#motif-results-container');
+        if (motifInput) motifInput.value = "";
+        if (motifBox) motifBox.innerHTML = "";
+        this.element.querySelector('#clustalo-result-wrapper').innerHTML = "";
+        this.element.querySelector('#conservation-result-wrapper').innerHTML = "";
+        const select = this.element.querySelector('#conservation-structure-select');
+        select.innerHTML = "";
+        select.disabled = true;
+        const logo = this.element.querySelector('#conservation-logo-plotly');
+        logo.innerHTML = "";
+        logo.classList.add('hidden');
+    }
+
     updateResults(runId, stats) {
         const isSameRun = runId != null && runId === this._lastToolRunId;
         this.currentRunId = runId;
@@ -426,27 +452,11 @@ export class SequenceTab {
         }
         this.refreshStats();
         this.loadSequenceGrid();
-        if (this.element) {
-            const motifInput = this.element.querySelector('#motif-search-input');
-            const motifBox = this.element.querySelector('#motif-results-container');
-            if (isSameRun) {
-                if (motifInput) motifInput.value = this._cachedMotifQuery;
-                if (this.motifMatches != null) this.renderMotifResults();
-                if (this._cachedClustalFasta) this.renderClustalOmegaResult(this._cachedClustalFasta);
-                if (this._cachedConservation) {
-                    const { header, profile, numHits } = this._cachedConservation;
-                    this.renderConservationResult(header, profile, numHits);
-                }
-            } else {
-                if (motifInput) motifInput.value = "";
-                if (motifBox) motifBox.innerHTML = "";
-                this.element.querySelector('#clustalo-result-wrapper').innerHTML = "";
-                this.element.querySelector('#conservation-result-wrapper').innerHTML = "";
-                this.element.querySelector('#conservation-structure-select').innerHTML = "";
-                this.element.querySelector('#conservation-structure-select').disabled = true;
-                this.element.querySelector('#conservation-logo-plotly').innerHTML = "";
-                this.element.querySelector('#conservation-logo-plotly').classList.add('hidden');
-            }
+        if (!this.element) return;
+        if (isSameRun) {
+            this._restoreCachedToolsUI();
+        } else {
+            this._clearToolsUI();
         }
     }
 
@@ -596,6 +606,101 @@ export class SequenceTab {
         }
     }
 
+    _buildPositionRulerRow(seqLength) {
+        const tr = document.createElement('tr');
+        tr.className = 'border-b border-border-subtle';
+        const label = document.createElement('th');
+        label.className = 'sticky left-0 z-20 bg-surface text-muted pr-4 pl-2 font-mono text-[10px] border-r border-border text-left';
+        label.textContent = 'Position';
+        tr.appendChild(label);
+        for (let i = 0; i < seqLength; i++) {
+            const colNum = i + 1;
+            const th = document.createElement('th');
+            th.className = 'text-center font-mono text-[9px] text-muted select-none px-0 py-0.5';
+            th.style.minWidth = '22px';
+            th.textContent = colNum === 1 || colNum % 10 === 0 ? String(colNum) : '';
+            tr.appendChild(th);
+        }
+        return tr;
+    }
+
+    _buildSequenceRow(header, seq, conservation) {
+        const tr = document.createElement('tr');
+        tr.className = 'border-b border-border-subtle';
+        const headCell = document.createElement('td');
+        headCell.className = 'sticky left-0 z-20 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm';
+        headCell.textContent = header;
+        tr.appendChild(headCell);
+
+        for (let i = 0; i < seq.length; i++) {
+            const char = seq[i];
+            const score = conservation[i];
+            const { bg, fg } = this._cellColorsFor(char, score);
+            const resClass = (score > 0.5 || char === '-') ? 'res-val ' : '';
+            const td = document.createElement('td');
+            td.dataset.col = String(i);
+            td.tabIndex = 0;
+            td.setAttribute('role', 'button');
+            td.setAttribute('aria-label', `Column ${i + 1}, residue ${char}`);
+            td.className = `${resClass}seq-res-cell text-center font-mono border border-border-subtle cursor-pointer hover:ring-1 hover:ring-accent focus:outline-none focus:ring-2 focus:ring-accent transition-all relative`;
+            td.style.backgroundColor = bg;
+            td.style.minWidth = '22px';
+            td.style.height = '24px';
+            td.style.fontSize = '12px';
+            td.style.color = fg;
+            td.textContent = char;
+            tr.appendChild(td);
+        }
+        return tr;
+    }
+
+    _cellColorsFor(char, score) {
+        if (char === '-') return { bg: '#2f3542', fg: '#fff' };
+        if (score === 1.0) return { bg: '#ff4757', fg: '#fff' };
+        if (score > 0.7) return { bg: '#ffa502', fg: '#100E0B' };
+        return { bg: 'transparent', fg: '#fff' };
+    }
+
+    _buildConsensusRow(conservation) {
+        const tr = document.createElement('tr');
+        tr.className = 'bg-surface';
+        const headCell = document.createElement('td');
+        headCell.className = 'sticky left-0 z-20 bg-surface text-secondary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm';
+        headCell.textContent = 'Consensus';
+        tr.appendChild(headCell);
+
+        conservation.forEach((score, i) => {
+            let symbol = '\u00A0';
+            if (score === 1.0) symbol = '*';
+            else if (score > 0.7) symbol = ':';
+            else if (score > 0.5) symbol = '.';
+            const td = document.createElement('td');
+            td.dataset.col = String(i);
+            td.className = 'text-center font-mono font-bold text-secondary';
+            td.style.minWidth = '22px';
+            td.style.height = '20px';
+            td.textContent = symbol;
+            tr.appendChild(td);
+        });
+        return tr;
+    }
+
+    _buildSequenceGridTable(sequences, conservation) {
+        const table = document.createElement('table');
+        table.className = 'text-left border-collapse';
+        const tbody = document.createElement('tbody');
+        const seqLength = Math.max(0, ...Object.values(sequences).map(s => s.length));
+        if (seqLength > 0) {
+            tbody.appendChild(this._buildPositionRulerRow(seqLength));
+        }
+        Object.keys(sequences).forEach(header => {
+            tbody.appendChild(this._buildSequenceRow(header, sequences[header], conservation));
+        });
+        tbody.appendChild(this._buildConsensusRow(conservation));
+        table.appendChild(tbody);
+        return table;
+    }
+
     async loadSequenceGrid() {
         if (!this.element) return;
         const wrapper = this.element.querySelector('#sequence-alignment-grid-wrapper');
@@ -618,85 +723,9 @@ export class SequenceTab {
             this.sequences = sequences;
             this._populateConservationStructureSelect(Object.keys(sequences));
 
-            let rowsHtml = "";
-            const colors = {
-                identity: "#ff4757",
-                high_similarity: "#ffa502",
-                gap: "#2f3542",
-                default: "transparent"
-            };
-
-            const seqLength = Math.max(0, ...Object.values(sequences).map(s => s.length));
-            if (seqLength > 0) {
-                let rulerHtml = '';
-                for (let i = 0; i < seqLength; i++) {
-                    const colNum = i + 1;
-                    const tick = colNum === 1 || colNum % 10 === 0 ? String(colNum) : '';
-                    rulerHtml += `<th class="text-center font-mono text-[9px] text-muted select-none px-0 py-0.5" style="min-width: 22px;">${tick}</th>`;
-                }
-                rowsHtml += `
-                    <tr class="border-b border-border-subtle">
-                        <th class="sticky left-0 z-20 bg-surface text-muted pr-4 pl-2 font-mono text-[10px] border-r border-border text-left">Position</th>
-                        ${rulerHtml}
-                    </tr>
-                `;
-            }
-
-            Object.keys(sequences).forEach(header => {
-                const seq = sequences[header];
-                let residuesHtml = "";
-
-                for (let i = 0; i < seq.length; i++) {
-                    const char = seq[i];
-                    const score = conservation[i];
-                    let bgColor = colors.default;
-                    let fgColor = '#fff';
-
-                    if (char === '-') {
-                        bgColor = colors.gap;
-                    } else if (score === 1.0) {
-                        bgColor = colors.identity;
-                    } else if (score > 0.7) {
-                        bgColor = colors.high_similarity;
-                        fgColor = '#100E0B';
-                    }
-
-                    const resClass = (score > 0.5 || char === '-') ? "res-val" : "";
-                    residuesHtml += `<td data-col="${i}" tabindex="0" role="button" aria-label="Column ${i + 1}, residue ${escapeHtml(char)}" class="${resClass} seq-res-cell text-center font-mono border border-border-subtle cursor-pointer hover:ring-1 hover:ring-accent focus:outline-none focus:ring-2 focus:ring-accent transition-all relative" style="background-color: ${bgColor}; min-width: 22px; height: 24px; font-size: 12px; color: ${fgColor};">${escapeHtml(char)}</td>`;
-                }
-
-                rowsHtml += `
-                    <tr class="border-b border-border-subtle">
-                        <td class="sticky left-0 z-20 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
-                        ${residuesHtml}
-                    </tr>
-                `;
-            });
-
-            let consensusHtml = "";
-            conservation.forEach((score, i) => {
-                let symbol = "&nbsp;";
-                if (score === 1.0) symbol = "*";
-                else if (score > 0.7) symbol = ":";
-                else if (score > 0.5) symbol = ".";
-
-                consensusHtml += `<td data-col="${i}" class="text-center font-mono font-bold text-secondary" style="min-width: 22px; height: 20px;">${symbol}</td>`;
-            });
-
-            rowsHtml += `
-                <tr class="bg-surface">
-                    <td class="sticky left-0 z-20 bg-surface text-secondary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">Consensus</td>
-                    ${consensusHtml}
-                </tr>
-            `;
-
-            wrapper.innerHTML = `
-                <table class="text-left border-collapse">
-                    <tbody>
-                        ${rowsHtml}
-                    </tbody>
-                </table>
-            `;
+            const table = this._buildSequenceGridTable(sequences, conservation);
+            wrapper.innerHTML = '';
+            wrapper.appendChild(table);
 
             const activateCol = (cell) => {
                 const colIdx = parseInt(cell.dataset.col, 10);

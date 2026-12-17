@@ -396,7 +396,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
         const selectedSet = new Set(checkboxes.filter(cb => cb.checked).map(cb => cb.dataset.section));
         overlay.querySelectorAll('.preset-btn').forEach(b => {
             const preset = PRESETS[b.dataset.preset];
-            const matches = Boolean(preset && preset.sections.length === selectedSet.size && preset.sections.every(s => selectedSet.has(s)));
+            const matches = preset?.sections.length === selectedSet.size && preset.sections.every(s => selectedSet.has(s));
             b.classList.toggle('border-accent', matches);
             b.classList.toggle('bg-accent/10', matches);
         });

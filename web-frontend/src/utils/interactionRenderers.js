@@ -169,7 +169,7 @@ export function render2DInteractionMap(containerEl, ligandName, contacts, onResi
         const resn = item.resn || item.residue || 'RES';
         const resNode = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         resNode.setAttribute('class', 'cursor-pointer group svg-contact-node focus:outline-none');
-        resNode.setAttribute('data-resi', String(item.resi ?? ''));
+        resNode.dataset.resi = String(item.resi ?? '');
         resNode.setAttribute('role', 'button');
         resNode.setAttribute('tabindex', '0');
         resNode.setAttribute('aria-label', `${resn} ${item.resi ?? ''} (${item.type || 'contact'}, ${dist})`);

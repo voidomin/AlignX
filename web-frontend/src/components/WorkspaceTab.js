@@ -782,6 +782,14 @@ export class WorkspaceTab {
 
         container.innerHTML = "";
         if (this.selectedPDBs.length === 0) {
+            this._renderEmptyShowcase(container);
+            return;
+        }
+
+        this.selectedPDBs.forEach(pid => this._renderPDBCard(pid, container));
+    }
+
+    _renderEmptyShowcase(container) {
             container.innerHTML = `
                 <div id="workspace-showcase-section" class="flex flex-col gap-3 py-2 w-full">
                     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border-subtle">
@@ -859,13 +867,9 @@ export class WorkspaceTab {
                         </span>
                     `;
                     btn.addEventListener('click', () => this.onQuickStart(ex.pdbIds));
-                    quickStartContainer.appendChild(btn);
-                });
-            }
-            return;
-        }
-
-        this.selectedPDBs.forEach(pid => this._renderPDBCard(pid, container));
+            quickStartContainer.appendChild(btn);
+        });
+    }
     }
 
     async runScreen() {

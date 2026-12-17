@@ -808,4 +808,22 @@ describe('api.js request-ID validation', () => {
         mockFetchOnce({}, false, 500);
         await expect(searchStructuresByText('jellyfish')).rejects.toThrow('Plain-English search failed');
     });
+
+    it('formats FastAPI array detail validation errors and HTTP status fallback for non-JSON responses', async () => {
+        const { fetchClusters, fetchStats } = await import('./api.js');
+
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 422,
+            json: async () => ({ detail: [{ loc: ['body', 'threshold'], msg: 'Input should be greater than 0' }] }),
+        });
+        await expect(fetchClusters({ index: ['A'], data: [[0]] }, -1)).rejects.toThrow('Input should be greater than 0');
+
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 502,
+            json: async () => { throw new SyntaxError('Unexpected token <'); },
+        });
+        await expect(fetchStats()).rejects.toThrow('(502)');
+    });
 });

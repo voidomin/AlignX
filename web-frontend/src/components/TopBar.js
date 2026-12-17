@@ -306,7 +306,7 @@ export class TopBar {
                 btn.removeAttribute('title');
             }
             if (isActive) {
-                btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+                btn.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
             }
         });
 
