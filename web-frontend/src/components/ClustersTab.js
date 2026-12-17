@@ -1,4 +1,5 @@
 import { fetchClusters } from '../api';
+import { escapeHtml } from '../escapeHtml';
 
 export class ClustersTab {
     rmsdDf = null;
@@ -30,7 +31,7 @@ export class ClustersTab {
                 <div id="clusters-guidance-banner" class="p-3.5 rounded-lg bg-surface-raised border border-border-subtle flex flex-col gap-1.5 font-body-sm text-body-sm text-secondary leading-relaxed">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-label-sm text-label-sm uppercase tracking-wider text-primary">How Structural Clustering Works</span>
-                        <span id="clusters-structure-count-badge" class="px-2 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-secondary">Cutoff: 3.00 Å</span>
+                        <span id="clusters-structure-count-badge" class="px-2 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-secondary">Cutoff: ${this.threshold.toFixed(2)} Å</span>
                     </div>
                     <p id="clusters-guidance-text">
                         Structures within the chosen RMSD distance cutoff are grouped into the same cluster. Use a tight cutoff (<strong class="font-mono text-primary">&lt; 2.0 Å</strong>) to separate open/closed conformations, or a broader cutoff (<strong class="font-mono text-primary">2.5–4.0 Å</strong>) to group related family members.
@@ -40,9 +41,9 @@ export class ClustersTab {
                 <div class="flex flex-col gap-2">
                     <div class="flex items-center justify-between">
                         <span class="font-label-sm text-label-sm text-secondary">RMSD threshold</span>
-                        <span id="cluster-threshold-value" class="font-mono text-body-sm text-primary">3.00 Å</span>
+                        <span id="cluster-threshold-value" class="font-mono text-body-sm text-primary">${this.threshold.toFixed(2)} Å</span>
                     </div>
-                    <input id="cluster-threshold-slider" type="range" min="0.1" max="10.0" step="0.1" value="3.0" aria-label="RMSD threshold"
+                    <input id="cluster-threshold-slider" type="range" min="0.1" max="10.0" step="0.1" value="${this.threshold.toFixed(1)}" aria-label="RMSD threshold"
                         class="w-full h-1.5 rounded-md appearance-none bg-surface-raised accent-accent cursor-pointer" />
                 </div>
 
@@ -71,6 +72,7 @@ export class ClustersTab {
         slider.addEventListener('input', (e) => {
             this.threshold = Number.parseFloat(e.target.value);
             this.element.querySelector('#cluster-threshold-value').innerText = `${this.threshold.toFixed(2)} Å`;
+            this.updateGuidanceBanner();
 
             clearTimeout(this.debounceTimer);
             this.debounceTimer = setTimeout(() => this.loadClusters(), 250);
@@ -92,8 +94,12 @@ export class ClustersTab {
         if (badge) {
             badge.textContent = count > 0 ? `${count} structures · Cutoff ${this.threshold.toFixed(2)} Å` : `Cutoff: ${this.threshold.toFixed(2)} Å`;
         }
-        if (text && count === 2) {
-            text.innerHTML = `Comparing <strong class="font-mono text-primary">2 structures</strong> will either group them into 1 shared cluster (if RMSD &le; cutoff) or 2 separate clusters. <span class="text-muted">Tip: Add 3 or more structures in Workspace to discover multi-member conformational sub-families.</span>`;
+        if (text) {
+            if (count === 2) {
+                text.innerHTML = `Comparing <strong class="font-mono text-primary">2 structures</strong> will either group them into 1 shared cluster (if RMSD &le; cutoff) or 2 separate clusters. <span class="text-muted">Tip: Add 3 or more structures in Workspace to discover multi-member conformational sub-families.</span>`;
+            } else {
+                text.innerHTML = `Structures within the chosen RMSD distance cutoff are grouped into the same cluster. Use a tight cutoff (<strong class="font-mono text-primary">&lt; 2.0 Å</strong>) to separate open/closed conformations, or a broader cutoff (<strong class="font-mono text-primary">2.5–4.0 Å</strong>) to group related family members.`;
+            }
         }
     }
 
@@ -138,24 +144,27 @@ export class ClustersTab {
         }
 
         container.innerHTML = clusters.map(cluster => {
-            const memberRows = cluster.members.map(pid => {
-                const title = this.pdbMetadata[pid]?.title || "Unknown Title";
+            const members = Array.isArray(cluster.members) ? cluster.members : [];
+            const memberRows = members.map(pid => {
+                const safePid = escapeHtml(pid);
+                const title = escapeHtml(this.pdbMetadata[pid]?.title || "Unknown Title");
                 return `
                     <div class="flex items-center justify-between py-2 border-b border-border-subtle last:border-b-0">
-                        <span class="font-mono text-body-sm text-primary">${pid}</span>
+                        <span class="font-mono text-body-sm text-primary">${safePid}</span>
                         <span class="text-body-sm text-secondary truncate ml-2">${title}</span>
                     </div>
                 `;
             }).join("");
+            const avgRmsd = typeof cluster.avg_rmsd === 'number' ? cluster.avg_rmsd.toFixed(2) : '--';
 
             return `
                 <div class="border-t border-border pt-4 pb-2">
                     <div class="flex items-center justify-between mb-2">
                         <span class="font-body-md text-body-md font-semibold text-primary">
-                            Cluster ${cluster.cluster_id} <span class="text-secondary font-normal">(${cluster.members.length} members)</span>
+                            Cluster ${escapeHtml(cluster.cluster_id)} <span class="text-secondary font-normal">(${members.length} members)</span>
                         </span>
                         <span class="font-label-sm text-label-sm text-secondary font-mono">
-                            Avg RMSD: ${cluster.avg_rmsd.toFixed(2)} Å
+                            Avg RMSD: ${avgRmsd} Å
                         </span>
                     </div>
                     <div class="flex flex-col">

@@ -1,10 +1,16 @@
 /**
  * Modal displaying all keyboard shortcuts for StructScope.
  */
+let activeShortcutsClose = null;
+
 export function showShortcutsModal() {
     const existing = document.getElementById('shortcuts-modal-overlay');
     if (existing) {
-        existing.remove();
+        if (activeShortcutsClose) {
+            activeShortcutsClose();
+        } else {
+            existing.remove();
+        }
         return;
     }
 
@@ -13,14 +19,14 @@ export function showShortcutsModal() {
     overlay.className = 'fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm transition-opacity duration-200';
 
     overlay.innerHTML = `
-        <div class="relative w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+        <div role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title" class="relative w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
             <div class="flex items-start justify-between">
                 <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-lg bg-accent-muted flex items-center justify-center text-accent">
                         <span class="material-symbols-outlined text-[24px]">keyboard</span>
                     </div>
                     <div>
-                        <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Keyboard Shortcuts</h3>
+                        <h3 id="shortcuts-modal-title" class="font-headline-sm text-headline-sm font-bold text-primary">Keyboard Shortcuts</h3>
                         <p class="font-body-sm text-body-sm text-secondary">Quick navigation and 3D molecular instrument controls.</p>
                     </div>
                 </div>
@@ -108,17 +114,22 @@ export function showShortcutsModal() {
     `;
 
     document.body.appendChild(overlay);
-
-    const close = () => {
-        overlay.remove();
-        document.removeEventListener('keydown', onKeyDown);
-    };
+    const previousFocus = document.activeElement;
 
     const onKeyDown = (e) => {
         if (e.key === 'Escape') {
+            e.preventDefault();
             close();
         }
     };
+
+    const close = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        if (activeShortcutsClose === close) activeShortcutsClose = null;
+        overlay.remove();
+        previousFocus?.focus?.();
+    };
+    activeShortcutsClose = close;
 
     overlay.querySelector('#close-shortcuts-modal-btn')?.addEventListener('click', close);
     overlay.querySelector('#dismiss-shortcuts-btn')?.addEventListener('click', close);
@@ -126,4 +137,5 @@ export function showShortcutsModal() {
         if (e.target === overlay) close();
     });
     document.addEventListener('keydown', onKeyDown);
+    overlay.querySelector('#close-shortcuts-modal-btn')?.focus();
 }

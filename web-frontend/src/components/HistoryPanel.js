@@ -1,5 +1,6 @@
 import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, fetchRunsTrend } from '../api';
-import { showToast } from '../utils/toast';
+import { escapeHtml } from '../escapeHtml';
+import { showToast, showConfirmDialog } from '../utils/toast';
 
 const PAGE_SIZE = 20;
 
@@ -7,6 +8,7 @@ export class HistoryPanel {
     constructor(props = {}) {
         this.onReloadRun = props.onReloadRun;
         this.onGoToWorkspace = props.onGoToWorkspace || null;
+        this.isSharedView = Boolean(props.isSharedView);
         this.element = null;
         this.runsList = [];
         this.filterQuery = '';
@@ -24,12 +26,13 @@ export class HistoryPanel {
                     <span class="eyebrow">Table — Session History</span>
                     <h2 class="section-title">Past runs</h2>
                 </div>
-                <button id="history-clear-all-btn" class="font-label-sm text-label-sm text-secondary hover:text-error transition-colors underline decoration-dotted">Clear All History</button>
+                ${this.isSharedView ? '<span class="font-label-sm text-label-sm text-muted">Shared View (Read-only)</span>' : '<button id="history-clear-all-btn" class="font-label-sm text-label-sm text-secondary hover:text-error transition-colors underline decoration-dotted">Clear All History</button>'}
             </header>
 
             <div class="section-body flex flex-col gap-6">
-                <div class="flex items-center gap-2">
-                    <input id="history-search-input" type="search" placeholder="Filter past runs by PDB ID, tag, note, or mode (compare / discover)…" aria-label="Filter past runs" class="w-full bg-surface-raised border border-border rounded-md px-3 py-1.5 font-body-sm text-body-sm text-primary focus:outline-none focus:border-accent font-mono" />
+                <div class="flex flex-col gap-1">
+                    <input id="history-search-input" type="search" placeholder="Filter loaded runs by PDB ID, tag, note, or mode (compare / discover)…" aria-label="Filter loaded past runs" class="w-full bg-surface-raised border border-border rounded-md px-3 py-1.5 font-body-sm text-body-sm text-primary focus:outline-none focus:border-accent font-mono" />
+                    <span id="history-filter-status" class="hidden font-mono text-[10px] text-muted"></span>
                 </div>
                 <div id="history-runs-list" class="flex flex-col">
                     <div class="text-center py-12 text-secondary font-body-sm">
@@ -62,8 +65,13 @@ export class HistoryPanel {
             </div>
         `;
         this.element = div;
-        this.element.querySelector('#history-clear-all-btn').addEventListener('click', () => this.clearAll());
+        this.element.querySelector('#history-clear-all-btn')?.addEventListener('click', () => this.clearAll());
         this.element.querySelector('#trend-load-btn').addEventListener('click', () => this.loadTrend());
+        this.element.querySelector('#history-trend-disclosure')?.addEventListener('toggle', (e) => {
+            if (!e.currentTarget.open || typeof Plotly === 'undefined') return;
+            const plotDiv = this.element?.querySelector('#trend-plotly');
+            if (plotDiv?.data) Plotly.Plots.resize(plotDiv);
+        });
         this.element.querySelector('#history-search-input')?.addEventListener('input', (e) => {
             this.filterQuery = e.target.value.trim().toLowerCase();
             this._applySearchFilter();
@@ -78,16 +86,24 @@ export class HistoryPanel {
     }
 
     async clearAll() {
-        if (this.runsList.length === 0) return;
-        if (!confirm("Clear all run history? This cannot be undone.")) return;
+        if (this.isSharedView || this.runsList.length === 0) return;
+        const confirmed = await showConfirmDialog({
+            title: 'Clear Run History',
+            message: 'Clear all past alignment runs from history? This cannot be undone.',
+            confirmLabel: 'Clear All',
+            danger: true,
+        });
+        if (!confirmed) return;
 
         try {
             await clearAllHistory();
             this.runsList = [];
             this.total = 0;
             this._syncClearButtonState();
+            this.populateTrendSelect();
             const container = this.element.querySelector('#history-runs-list');
             container.innerHTML = this._emptyStateHTML();
+            showToast('Run history cleared.', 'success');
         } catch (err) {
             console.error("Failed to clear history:", err);
             showToast(err.message || "Failed to clear history.", 'error');
@@ -98,7 +114,7 @@ export class HistoryPanel {
         return `
             <div class="flex flex-col items-center justify-center py-10 px-4 text-center bg-surface-raised/40 border border-border-subtle rounded-lg gap-2 text-secondary font-body-sm">
                 <span class="material-symbols-outlined text-[24px] text-muted">history</span>
-                <span>${customText}</span>
+                <span>${escapeHtml(customText)}</span>
                 ${this.onGoToWorkspace ? `<button type="button" id="history-goto-workspace-btn" class="btn-primary py-1 px-3 rounded-md font-label-sm text-label-sm mt-1">Go to Workspace</button>` : ''}
             </div>
         `;
@@ -108,6 +124,7 @@ export class HistoryPanel {
         const btn = this.element?.querySelector('#history-clear-all-btn');
         if (!btn) return;
         const empty = this.runsList.length === 0;
+        btn.disabled = empty;
         btn.classList.toggle('opacity-40', empty);
         btn.classList.toggle('cursor-not-allowed', empty);
     }
@@ -115,8 +132,10 @@ export class HistoryPanel {
     _applySearchFilter() {
         if (!this.element) return;
         const container = this.element.querySelector('#history-runs-list');
+        const filterStatus = this.element.querySelector('#history-filter-status');
         container.innerHTML = '';
         if (this.runsList.length === 0) {
+            filterStatus?.classList.add('hidden');
             container.innerHTML = this._emptyStateHTML();
             return;
         }
@@ -124,11 +143,28 @@ export class HistoryPanel {
         const filtered = !q
             ? this.runsList
             : this.runsList.filter(run => {
-                const hay = JSON.stringify([run.id, run.pdb_ids, run.notes, run.tags, run.metadata?.run_type || 'compare']).toLowerCase();
+                const hay = JSON.stringify([
+                    run.id,
+                    run.pdb_ids,
+                    run.timestamp,
+                    run.notes,
+                    run.tags,
+                    run.metadata?.notes,
+                    run.metadata?.tags,
+                    run.metadata?.run_type || 'compare',
+                ]).toLowerCase();
                 return hay.includes(q);
             });
+        if (filterStatus) {
+            if (q && this.total > this.runsList.length) {
+                filterStatus.textContent = `Showing ${filtered.length} matching runs from ${this.runsList.length} loaded (${this.total} total — Load More to search older runs).`;
+                filterStatus.classList.remove('hidden');
+            } else {
+                filterStatus.classList.add('hidden');
+            }
+        }
         if (filtered.length === 0) {
-            container.innerHTML = this._emptyStateHTML('No past runs match your filter.');
+            container.innerHTML = this._emptyStateHTML('No past runs match your filter among loaded runs.');
             return;
         }
         this.renderRuns(filtered);
@@ -204,9 +240,9 @@ export class HistoryPanel {
                     <div class="flex items-center gap-4">
                         <span class="text-[10px] font-medium capitalize" data-field="status"></span>
                         <span class="font-label-sm text-[10px] text-secondary" data-field="time"></span>
-                        <button class="notes-toggle-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted">Notes &amp; tags</button>
+                        ${this.isSharedView ? '' : '<button class="notes-toggle-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted">Notes &amp; tags</button>'}
                         <button class="share-run-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted">Share</button>
-                        <button class="delete-run-btn font-label-sm text-label-sm text-secondary hover:text-error transition-colors underline decoration-dotted">Delete</button>
+                        ${this.isSharedView ? '' : '<button class="delete-run-btn font-label-sm text-label-sm text-secondary hover:text-error transition-colors underline decoration-dotted">Delete</button>'}
                     </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5" data-field="tags-display"></div>
@@ -246,7 +282,8 @@ export class HistoryPanel {
             const notesEditor = div.querySelector('[data-field="notes-editor"]');
             const notesInput = div.querySelector('.notes-input');
             const tagsInput = div.querySelector('.tags-input');
-            notesToggleBtn.addEventListener('click', (e) => {
+            notesEditor?.addEventListener('click', (e) => e.stopPropagation());
+            notesToggleBtn?.addEventListener('click', (e) => {
                 e.stopPropagation();
                 notesInput.value = run.metadata?.notes || '';
                 tagsInput.value = (run.metadata?.tags || []).join(', ');
@@ -254,13 +291,13 @@ export class HistoryPanel {
                 notesEditor.classList.add('flex');
             });
 
-            div.querySelector('.notes-cancel-btn').addEventListener('click', (e) => {
+            div.querySelector('.notes-cancel-btn')?.addEventListener('click', (e) => {
                 e.stopPropagation();
                 notesEditor.classList.add('hidden');
                 notesEditor.classList.remove('flex');
             });
 
-            div.querySelector('.notes-save-btn').addEventListener('click', async (e) => {
+            div.querySelector('.notes-save-btn')?.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 const notes = notesInput.value.trim();
                 const tags = tagsInput.value.split(',').map(t => t.trim()).filter(Boolean);
@@ -270,43 +307,54 @@ export class HistoryPanel {
                     this.renderTagsDisplay(div, run);
                     notesEditor.classList.add('hidden');
                     notesEditor.classList.remove('flex');
+                    showToast('Notes saved.', 'success');
                 } catch (err) {
                     console.error("Failed to save run notes:", err);
-                    alert(err.message || "Failed to save notes.");
+                    showToast(err.message || "Failed to save notes.", 'error');
                 }
             });
 
             const shareBtn = div.querySelector('.share-run-btn');
-            shareBtn.addEventListener('click', (e) => {
+            shareBtn.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                navigator.clipboard.writeText(getShareLink(run.id));
-                const original = shareBtn.innerText;
-                shareBtn.innerText = 'Copied!';
-                setTimeout(() => { shareBtn.innerText = original; }, 1500);
+                try {
+                    if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+                    await navigator.clipboard.writeText(getShareLink(run.id));
+                    const original = shareBtn.innerText;
+                    shareBtn.innerText = 'Copied!';
+                    setTimeout(() => { shareBtn.innerText = original; }, 1500);
+                } catch {
+                    showToast('Could not copy share link to clipboard.', 'error');
+                }
             });
 
             const deleteBtn = div.querySelector('.delete-run-btn');
-            deleteBtn.addEventListener('click', async (e) => {
+            deleteBtn?.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                if (!confirm(`Delete run ${run.id}? This cannot be undone.`)) return;
+                const confirmed = await showConfirmDialog({
+                    title: 'Delete Run',
+                    message: `Delete run ${run.id}? This cannot be undone.`,
+                    confirmLabel: 'Delete',
+                    danger: true,
+                });
+                if (!confirmed) return;
 
                 try {
                     await deleteRun(run.id);
                     this.runsList = this.runsList.filter(r => r.id !== run.id);
                     this.total = Math.max(0, this.total - 1);
+                    this._syncClearButtonState();
+                    this.populateTrendSelect();
                     div.remove();
                     if (this.runsList.length === 0) {
-                        container.innerHTML = `
-                            <div class="text-center py-12 text-secondary font-body-sm">
-                                No past alignment sessions found.
-                            </div>
-                        `;
+                        container.innerHTML = this._emptyStateHTML();
                     } else {
                         this.renderLoadMoreControl();
                     }
+                    showToast('Run deleted.', 'success');
                 } catch (err) {
                     console.error("Failed to delete run:", err);
-                    alert(err.message || "Failed to delete run.");
+                    showToast(err.message || "Failed to delete run.", 'error');
                 }
             });
 
@@ -447,6 +495,8 @@ export class HistoryPanel {
             legend: { orientation: 'h', y: -0.3 },
             xaxis: { tickangle: -30 },
         };
-        Plotly.newPlot(div, traces, layout, { responsive: true, displayModeBar: false });
+        if (typeof Plotly !== 'undefined') {
+            Plotly.newPlot(div, traces, layout, { responsive: true, displayModeBar: false });
+        }
     }
 }

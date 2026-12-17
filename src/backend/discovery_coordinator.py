@@ -63,7 +63,9 @@ class DiscoveryCoordinator:
             (each hit: target, prob, eval, seqId, alnLength, qStartPos/qEndPos).
         """
         try:
-            if not PDBManager.validate_pdb_id(pdb_id):
+            source = PDBManager.detect_source(pdb_id)
+            local_file = self.pdb_manager._resolve_output_file(pdb_id, source)
+            if not PDBManager.validate_pdb_id(pdb_id) and not local_file.exists():
                 return False, f"Invalid structure identifier: {pdb_id}", None
 
             databases = databases or self.config.get("foldseek", {}).get(

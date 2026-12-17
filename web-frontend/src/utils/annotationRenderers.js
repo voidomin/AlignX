@@ -23,13 +23,13 @@ export function renderDomainList(domains, heading = 'Domains / families') {
     if (!domains?.length) return '';
     return `
         <div class="flex flex-col gap-2">
-            ${heading ? `<span class="eyebrow">${heading}</span>` : ''}
+            ${heading ? `<span class="eyebrow">${escapeHtml(heading)}</span>` : ''}
             ${domains.map((d, i) => `
                 <div class="flex justify-between items-center py-1.5 border-b border-border-subtle">
-                    <span class="font-body-sm">${d.name} <span class="text-secondary text-[11px]">(${d.type})</span></span>
+                    <span class="font-body-sm">${escapeHtml(d.name)} <span class="text-secondary text-[11px]">(${escapeHtml(d.type)})</span></span>
                     <span class="flex items-center gap-3">
-                        ${d.neighbor_count != null ? `<span class="font-mono text-[11px] text-secondary">${d.neighbor_count} neighbors</span>` : ''}
-                        ${d.highlight_chains ? `<button type="button" class="domain-highlight-btn font-label-sm text-label-sm text-accent hover:underline" data-domain-index="${i}">Highlight in 3D</button>` : ''}
+                        ${d.neighbor_count != null ? `<span class="font-mono text-[11px] text-secondary">${escapeHtml(d.neighbor_count)} neighbors</span>` : ''}
+                        ${d.highlight_chains ? `<button type="button" class="domain-highlight-btn font-label-sm text-label-sm text-accent hover:underline" data-domain-index="${i}" aria-label="Highlight ${escapeHtml(d.name || 'domain')} in 3D">Highlight in 3D</button>` : ''}
                     </span>
                 </div>
             `).join('')}
@@ -56,16 +56,17 @@ export function renderDomainList(domains, heading = 'Domains / families') {
 export function renderFeatureList(features, heading = 'UniProt features', buttonClass = 'feature-highlight-btn', capAt = 15) {
     if (!features?.length) return '';
     const overflowCount = features.length - capAt;
+    const safeButtonClass = escapeHtml(buttonClass);
     return `
         <div class="flex flex-col gap-2">
-            ${heading ? `<span class="eyebrow">${heading}</span>` : ''}
+            ${heading ? `<span class="eyebrow">${escapeHtml(heading)}</span>` : ''}
             ${features.map((f, i) => `
-                <div class="flex justify-between items-center py-1.5 border-b border-border-subtle${i >= capAt ? ' hidden feature-overflow-row' : ''}" ${i >= capAt ? `data-feature-overflow-group="${buttonClass}"` : ''}>
-                    <span class="font-body-sm">${f.type}${f.description ? ` <span class="text-secondary text-[11px]">(${f.description})</span>` : ''} <span class="font-mono text-[11px] text-secondary">${f.start === f.end ? f.start : `${f.start}-${f.end}`}</span></span>
-                    ${f.highlight_chains ? `<button type="button" class="${buttonClass} font-label-sm text-label-sm text-accent hover:underline" data-feature-index="${i}">Highlight in 3D</button>` : ''}
+                <div class="flex justify-between items-center py-1.5 border-b border-border-subtle${i >= capAt ? ' hidden feature-overflow-row' : ''}" ${i >= capAt ? `data-feature-overflow-group="${safeButtonClass}"` : ''}>
+                    <span class="font-body-sm">${escapeHtml(f.type)}${f.description ? ` <span class="text-secondary text-[11px]">(${escapeHtml(f.description)})</span>` : ''} <span class="font-mono text-[11px] text-secondary">${f.start === f.end ? escapeHtml(f.start) : `${escapeHtml(f.start)}-${escapeHtml(f.end)}`}</span></span>
+                    ${f.highlight_chains ? `<button type="button" class="${safeButtonClass} font-label-sm text-label-sm text-accent hover:underline" data-feature-index="${i}" aria-label="Highlight ${escapeHtml(f.type || 'feature')} in 3D">Highlight in 3D</button>` : ''}
                 </div>
             `).join('')}
-            ${overflowCount > 0 ? `<button type="button" class="feature-show-all-btn font-label-sm text-label-sm text-accent hover:underline self-start" data-feature-overflow-group="${buttonClass}">Show all ${features.length}</button>` : ''}
+            ${overflowCount > 0 ? `<button type="button" class="feature-show-all-btn font-label-sm text-label-sm text-accent hover:underline self-start" data-feature-overflow-group="${safeButtonClass}">Show all ${features.length}</button>` : ''}
         </div>
     `;
 }
@@ -93,13 +94,13 @@ export function renderCatalyticSiteList(catalyticSites, heading = 'Catalytic sit
     if (!catalyticSites?.length) return '';
     return `
         <div class="flex flex-col gap-2">
-            ${heading ? `<span class="eyebrow">${heading}</span>` : ''}
+            ${heading ? `<span class="eyebrow">${escapeHtml(heading)}</span>` : ''}
             ${catalyticSites.map(site => {
-                const residuesText = site.residues.map(_formatCatalyticResidue).join('; ');
-                const ecText = site.ec_numbers?.length ? ` <span class="font-mono text-secondary text-[11px]">(EC ${site.ec_numbers.join(', ')})</span>` : '';
+                const residuesText = escapeHtml((site.residues || []).map(_formatCatalyticResidue).join('; '));
+                const ecText = site.ec_numbers?.length ? ` <span class="font-mono text-secondary text-[11px]">(EC ${escapeHtml(site.ec_numbers.join(', '))})</span>` : '';
                 return `
                 <div class="flex flex-col gap-1 py-1.5 border-b border-border-subtle">
-                    <span class="font-body-sm">${site.enzyme_name}${ecText}</span>
+                    <span class="font-body-sm">${escapeHtml(site.enzyme_name)}${ecText}</span>
                     <span class="font-body-sm text-[11px] text-secondary">
                         ${residuesText}
                     </span>
@@ -136,18 +137,21 @@ export function renderGoTermList(goTerms, heading = 'GO terms') {
     ];
     return `
         <div class="flex flex-col gap-3">
-            ${heading ? `<span class="eyebrow">${heading}</span>` : ''}
-            ${orderedKeys.map(key => `
+            ${heading ? `<span class="eyebrow">${escapeHtml(heading)}</span>` : ''}
+            ${orderedKeys.map(key => {
+                const aspectLabel = ASPECT_LABELS[key] || (key === 'unspecified' ? 'Unspecified aspect' : key);
+                return `
                 <div class="flex flex-col gap-1">
-                    <span class="font-label-sm text-[11px] text-secondary uppercase tracking-wider">${ASPECT_LABELS[key] || (key === 'unspecified' ? 'Unspecified aspect' : key)}</span>
+                    <span class="font-label-sm text-[11px] text-secondary uppercase tracking-wider">${escapeHtml(aspectLabel)}</span>
                     ${groups.get(key).map(g => `
                         <div class="flex justify-between items-center py-1.5 border-b border-border-subtle">
-                            <span class="font-body-sm">${g.name || g.id}</span>
-                            ${g.neighbor_count != null ? `<span class="font-mono text-[11px] text-secondary">${g.neighbor_count} neighbors</span>` : ''}
+                            <span class="font-body-sm">${escapeHtml(g.name || g.id)}</span>
+                            ${g.neighbor_count != null ? `<span class="font-mono text-[11px] text-secondary">${escapeHtml(g.neighbor_count)} neighbors</span>` : ''}
                         </div>
                     `).join('')}
                 </div>
-            `).join('')}
+            `;
+            }).join('')}
         </div>
     `;
 }

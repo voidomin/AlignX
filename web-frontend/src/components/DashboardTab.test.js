@@ -56,7 +56,7 @@ describe('DashboardTab', () => {
         expect(tab.element.querySelector('#stat-total-runs').textContent).toBe('12');
         expect(tab.element.querySelector('#stat-total-proteins').textContent).toBe('30');
         expect(tab.element.querySelector('#stat-cache-size').textContent).toBe('4.5 MB');
-        expect(tab.element.querySelector('#dashboard-engine-status').textContent).toBe('Mustang Native (Active)');
+        expect(tab.element.querySelector('#dashboard-engine-status').textContent).toBe('Mustang (Native)');
         expect(tab.element.querySelector('#dashboard-memory-status').textContent).toBe('128.5 MB');
     });
 

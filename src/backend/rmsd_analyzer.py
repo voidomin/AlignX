@@ -78,14 +78,29 @@ class RMSDAnalyzer:
         try:
             import plotly.graph_objects as go
 
-            # Custom colorscale: Royal Blue -> Cyan -> Mustard -> Sunset Orange
-            # This aligns with the "Sunset" palette
-            colorscale = [
-                [0.0, "#4272FF"],  # Royal Blue (Low RMSD)
-                [0.33, "#42EAFF"],  # Cyan
-                [0.66, "#FFB343"],  # Mustard
-                [1.0, "#FF7E42"],  # Sunset Orange (High RMSD)
-            ]
+            configured = self.config.get("visualization", {}).get(
+                "heatmap_colormap", self.colormap
+            )
+            valid_named_scales = {
+                "viridis",
+                "plasma",
+                "inferno",
+                "magma",
+                "cividis",
+                "RdBu_r",
+                "Spectral_r",
+            }
+            if configured in valid_named_scales:
+                colorscale = configured
+            else:
+                # Custom colorscale: Royal Blue -> Cyan -> Mustard -> Sunset Orange
+                # This aligns with the "Sunset" palette
+                colorscale = [
+                    [0.0, "#4272FF"],  # Royal Blue (Low RMSD)
+                    [0.33, "#42EAFF"],  # Cyan
+                    [0.66, "#FFB343"],  # Mustard
+                    [1.0, "#FF7E42"],  # Sunset Orange (High RMSD)
+                ]
 
             fig = go.Figure(
                 data=go.Heatmap(

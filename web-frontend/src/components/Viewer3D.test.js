@@ -660,7 +660,7 @@ describe('Viewer3D', () => {
 
             expect(mockViewer.setStyle).toHaveBeenCalledWith(
                 { chain: 'A' },
-                { cartoon: expect.objectContaining({ colorscheme: { prop: 'b', gradient: 'roygb', min: 40, max: 90 } }) }
+                { cartoon: expect.objectContaining({ colorscheme: { prop: 'b', gradient: 'roygb', min: 0, max: 100 } }) }
             );
         });
 
@@ -1219,7 +1219,7 @@ describe('Viewer3D', () => {
 
             expect(mockViewer.setStyle).toHaveBeenCalledWith(
                 {},
-                { cartoon: expect.objectContaining({ colorscheme: { prop: 'b', gradient: 'roygb', min: 10, max: 80 } }) }
+                { cartoon: expect.objectContaining({ colorscheme: { prop: 'b', gradient: 'roygb', min: 0, max: 100 } }) }
             );
         });
     });

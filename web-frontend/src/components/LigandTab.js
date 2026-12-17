@@ -8,6 +8,7 @@ export class LigandTab {
         this.currentRunId = props.currentRunId;
         this.onResidueSelected = props.onResidueSelected;
         this.onLigandSelected = props.onLigandSelected;
+        this.onSwitchStructure = props.onSwitchStructure || null;
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
         this.ligandsList = [];
         this.element = null;
@@ -17,6 +18,10 @@ export class LigandTab {
         this.availableChains = [];
         this.pocketColorMode = 'default';
         this.lastContacts = [];
+        this._switchToken = 0;
+        this._interactionToken = 0;
+        this._chemToken = 0;
+        this._prankwebToken = 0;
     }
 
     render() {
@@ -83,28 +88,32 @@ export class LigandTab {
                     <div id="ligand-2d-contact-map-container" class="w-full"></div>
                 </div>
 
-                <div class="flex items-baseline justify-between mt-2 pt-4 border-t border-border">
-                    <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Molecular interactions</span>
-                    <span id="interaction-count" class="font-label-sm text-label-sm text-secondary">0 Found</span>
+                <div id="ligand-interactions-section" class="flex flex-col gap-2">
+                    <div class="flex items-baseline justify-between mt-2 pt-4 border-t border-border">
+                        <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Molecular interactions</span>
+                        <span id="interaction-count" class="font-label-sm text-label-sm text-secondary">0 Found</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead class="font-label-sm text-label-sm text-secondary">
+                            <tr>
+                                <th class="px-0 py-2 border-b border-border font-medium">Residue</th>
+                                <th class="px-3 py-2 border-b border-border font-medium">Chain</th>
+                                <th class="px-3 py-2 border-b border-border font-medium text-right">Resi</th>
+                                <th class="px-3 py-2 border-b border-border font-medium text-right">Dist (Å)</th>
+                                <th class="px-3 py-2 border-b border-border font-medium">Type</th>
+                            </tr>
+                            </thead>
+                            <tbody id="interactions-table-body" class="font-body-sm text-body-sm text-primary font-mono divide-y divide-border-subtle">
+                                <tr>
+                                    <td colspan="5" class="text-center py-8 text-secondary font-body-sm">
+                                        Select a ligand to populate interactions.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-                <table class="w-full text-left border-collapse">
-                    <thead class="font-label-sm text-label-sm text-secondary">
-                    <tr>
-                        <th class="px-0 py-2 border-b border-border font-medium">Residue</th>
-                        <th class="px-3 py-2 border-b border-border font-medium">Chain</th>
-                        <th class="px-3 py-2 border-b border-border font-medium text-right">Resi</th>
-                        <th class="px-3 py-2 border-b border-border font-medium text-right">Dist (Å)</th>
-                        <th class="px-3 py-2 border-b border-border font-medium">Type</th>
-                    </tr>
-                    </thead>
-                    <tbody id="interactions-table-body" class="font-body-sm text-body-sm text-primary font-mono divide-y divide-border-subtle">
-                        <tr>
-                            <td colspan="5" class="text-center py-8 text-secondary font-body-sm">
-                                Select a ligand to populate interactions.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
 
                 <div id="pocket-similarity-section" class="hidden flex-col gap-2 mt-6 pt-4 border-t border-border">
                     <div class="flex items-baseline justify-between">
@@ -119,22 +128,27 @@ export class LigandTab {
                         <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">${renderRosettaTooltip('ligandPocket', 'Candidate binding pockets')}</span>
                         <span class="font-body-sm text-body-sm text-secondary">Heuristic - no bound ligand to analyze directly</span>
                     </div>
-                    <table class="w-full text-left border-collapse">
-                        <thead class="font-label-sm text-label-sm text-secondary">
-                        <tr>
-                            <th class="px-0 py-2 border-b border-border font-medium">Rank</th>
-                            <th class="px-3 py-2 border-b border-border font-medium">Lining residues</th>
-                            <th class="px-3 py-2 border-b border-border font-medium text-right">Score</th>
-                            <th class="px-3 py-2 border-b border-border font-medium text-right">Est. volume (&Aring;&sup3;)</th>
-                        </tr>
-                        </thead>
-                        <tbody id="candidate-pockets-table-body" class="font-body-sm text-body-sm text-primary font-mono divide-y divide-border-subtle"></tbody>
-                    </table>
-                    <div class="flex items-center gap-3 mt-2">
-                        <button id="prankweb-detect-btn" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Detect real pockets (PrankWeb)</button>
-                        <span id="prankweb-feedback" class="font-body-sm text-[11px] text-secondary"></span>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead class="font-label-sm text-label-sm text-secondary">
+                            <tr>
+                                <th class="px-0 py-2 border-b border-border font-medium">Rank</th>
+                                <th class="px-3 py-2 border-b border-border font-medium">Lining residues</th>
+                                <th class="px-3 py-2 border-b border-border font-medium text-right">Score</th>
+                                <th class="px-3 py-2 border-b border-border font-medium text-right">Est. volume (&Aring;&sup3;)</th>
+                            </tr>
+                            </thead>
+                            <tbody id="candidate-pockets-table-body" class="font-body-sm text-body-sm text-primary font-mono divide-y divide-border-subtle"></tbody>
+                        </table>
                     </div>
-                    <div id="prankweb-pockets-section" class="hidden flex-col gap-2">
+                </div>
+
+                <div id="prankweb-container" class="hidden flex-col gap-2 pt-4 border-t border-border">
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button id="prankweb-detect-btn" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Detect real pockets (PrankWeb)</button>
+                        <span id="prankweb-feedback" role="status" aria-live="polite" class="font-body-sm text-[11px] text-secondary"></span>
+                    </div>
+                    <div id="prankweb-pockets-section" class="hidden flex-col gap-2 overflow-x-auto">
                         <span class="font-body-sm text-body-sm text-secondary">Real geometric cavity detection (P2Rank) - not a heuristic, an independent computational prediction</span>
                         <table class="w-full text-left border-collapse">
                             <thead class="font-label-sm text-label-sm text-secondary">
@@ -161,7 +175,7 @@ export class LigandTab {
                         </summary>
                         <div class="flex flex-col gap-3 pt-3 pl-5">
                             <span class="font-body-sm text-body-sm text-secondary">Residues from two chains close enough to touch where the proteins bind each other.</span>
-                            <div class="flex items-end gap-3">
+                            <div class="flex flex-wrap items-end gap-3">
                                 <label class="flex flex-col gap-1">
                                     <span class="font-label-sm text-label-sm text-secondary">Chain A</span>
                                     <select id="interface-chain-a" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-mono"></select>
@@ -231,35 +245,62 @@ export class LigandTab {
             if (index === this.currentStructureIndex) opt.selected = true;
             select.appendChild(opt);
         });
+        select.classList.toggle('hidden', this.selectedPDBs.length <= 1);
+    }
+
+    _clearPrankwebUI() {
+        if (!this.element) return;
+        const sec = this.element.querySelector('#prankweb-pockets-section');
+        const body = this.element.querySelector('#prankweb-pockets-table-body');
+        const fb = this.element.querySelector('#prankweb-feedback');
+        if (sec) {
+            sec.classList.add('hidden');
+            sec.classList.remove('flex');
+        }
+        if (body) body.innerHTML = '';
+        if (fb) fb.textContent = '';
     }
 
     async switchStructure(index) {
         if (index === this.currentStructureIndex) return;
+        const switchToken = ++this._switchToken;
+        this._prankwebToken++;
         this.currentStructureIndex = index;
         this.selectedLigandId = "";
+        this._clearPrankwebUI();
         this.clearTable();
         this.onLigandSelected(this.currentStructureIndex, "");
 
         const pdbId = this.selectedPDBs[index];
+        if (!this.currentRunId && pdbId && this.onSwitchStructure) {
+            this.onSwitchStructure(pdbId);
+        }
         try {
             const ligData = await fetchLigands(pdbId, this.currentRunId);
+            if (switchToken !== this._switchToken) return;
             this.ligandsList = ligData.ligands || [];
         } catch (err) {
+            if (switchToken !== this._switchToken) return;
             console.error("Failed to load ligands for structure:", err);
             this.ligandsList = [];
         }
         this.populateDropdown();
+        this.clearTable();
         await this.loadAvailableChains();
+        if (switchToken !== this._switchToken) return;
         await this.loadCandidatePockets();
     }
 
-    updateLigands(ligands, runId, selectedPDBs, pocketSimilarity = null) {
+    updateLigands(ligands, runId, selectedPDBs, pocketSimilarity = null, initialIndex = 0) {
+        this._switchToken++;
+        this._prankwebToken++;
         this.ligandsList = ligands || [];
         this.currentRunId = runId;
         if (selectedPDBs) this.selectedPDBs = selectedPDBs;
-        this.currentStructureIndex = 0;
+        this.currentStructureIndex = initialIndex >= 0 && initialIndex < this.selectedPDBs.length ? initialIndex : 0;
         this.selectedLigandId = "";
         this.pocketSimilarity = pocketSimilarity;
+        this._clearPrankwebUI();
         this.populateStructurePicker();
         this.populateDropdown();
         this.clearTable();
@@ -290,9 +331,17 @@ export class LigandTab {
     async loadCandidatePockets() {
         if (!this.element) return;
         const section = this.element.querySelector('#candidate-pockets-section');
+        const prankContainer = this.element.querySelector('#prankweb-container');
         const pdbId = this.selectedPDBs[this.currentStructureIndex];
+        const switchToken = this._switchToken;
 
-        if (!pdbId || this.ligandsList.length > 0) {
+        const showPrank = Boolean(pdbId && this.ligandsList.length === 0);
+        if (prankContainer) {
+            prankContainer.classList.toggle('hidden', !showPrank);
+            prankContainer.classList.toggle('flex', showPrank);
+        }
+
+        if (!showPrank) {
             section.classList.add('hidden');
             section.classList.remove('flex');
             return;
@@ -300,8 +349,10 @@ export class LigandTab {
 
         try {
             const data = await fetchPockets(pdbId, this.currentRunId);
+            if (switchToken !== this._switchToken) return;
             this.renderCandidatePockets(data.pockets || []);
         } catch (err) {
+            if (switchToken !== this._switchToken) return;
             console.error("Failed to load candidate pockets:", err);
             this.renderCandidatePockets([]);
         }
@@ -323,12 +374,21 @@ export class LigandTab {
         body.innerHTML = "";
         pockets.forEach(pocket => {
             const tr = document.createElement('tr');
-            tr.className = "hover:bg-surface-raised transition-colors cursor-pointer group";
+            tr.className = "hover:bg-surface-raised transition-colors cursor-pointer group focus:outline-none";
+            tr.setAttribute('role', 'button');
+            tr.setAttribute('tabindex', '0');
             tr.title = "Click to inspect pocket-lining residues in 3D";
-            tr.addEventListener('click', () => {
+            const triggerFocus = () => {
                 if (typeof this.onResidueSelected === 'function' && pocket.residues?.length > 0) {
                     const first = pocket.residues[0];
-                    this.onResidueSelected(this.currentStructureIndex, first.chain, first.resi, first.resi);
+                    this.onResidueSelected(this.currentStructureIndex, first.chain, first.resi, this.currentRunId ? null : first.resi);
+                }
+            };
+            tr.addEventListener('click', triggerFocus);
+            tr.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    triggerFocus();
                 }
             });
 
@@ -369,12 +429,15 @@ export class LigandTab {
         const pdbId = this.selectedPDBs[this.currentStructureIndex];
         if (!pdbId) return;
 
+        const prankToken = ++this._prankwebToken;
         btn.disabled = true;
         feedback.textContent = 'Submitting to PrankWeb…';
         try {
             const submitted = await submitPrankwebJob(pdbId, this.currentRunId);
+            if (prankToken !== this._prankwebToken) return;
             feedback.textContent = 'Running P2Rank (this can take a minute)…';
             const job = await pollJobUntilDone(submitted.job_id, { intervalMs: 8000 });
+            if (prankToken !== this._prankwebToken) return;
             if (job.status === 'failed') {
                 feedback.textContent = job.error || 'PrankWeb pocket detection failed.';
                 return;
@@ -385,10 +448,13 @@ export class LigandTab {
                 : 'No real pockets detected for this structure.';
             this.renderPrankwebPockets(pockets);
         } catch (err) {
+            if (prankToken !== this._prankwebToken) return;
             console.error("PrankWeb pocket detection failed:", err);
             feedback.textContent = err.message || 'PrankWeb pocket detection failed.';
         } finally {
-            btn.disabled = false;
+            if (prankToken === this._prankwebToken) {
+                btn.disabled = false;
+            }
         }
     }
 
@@ -407,14 +473,24 @@ export class LigandTab {
         body.innerHTML = "";
         pockets.forEach(pocket => {
             const tr = document.createElement('tr');
-            tr.className = "hover:bg-surface-raised transition-colors cursor-pointer group";
+            tr.className = "hover:bg-surface-raised transition-colors cursor-pointer group focus:outline-none";
+            tr.setAttribute('role', 'button');
+            tr.setAttribute('tabindex', '0');
             tr.title = "Click to inspect pocket-lining residues in 3D";
-            tr.addEventListener('click', () => {
+            const triggerFocus = () => {
                 if (typeof this.onResidueSelected === 'function' && pocket.residues?.length > 0) {
                     const parts = pocket.residues[0].split('_');
                     const chain = parts[0] || 'A';
-                    const resi = Number.parseInt(parts[1], 10) || 1;
-                    this.onResidueSelected(this.currentStructureIndex, chain, resi, resi);
+                    const parsed = Number.parseInt(parts[1], 10);
+                    const resi = Number.isNaN(parsed) ? null : parsed;
+                    this.onResidueSelected(this.currentStructureIndex, chain, resi, this.currentRunId ? null : resi);
+                }
+            };
+            tr.addEventListener('click', triggerFocus);
+            tr.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    triggerFocus();
                 }
             });
 
@@ -574,9 +650,15 @@ export class LigandTab {
         const sim = this.pocketSimilarity;
         if (!sim?.data?.length || sim.data.length < 2) {
             section.classList.add('hidden');
+            section.classList.remove('flex');
             return;
         }
         section.classList.remove('hidden');
+        section.classList.add('flex');
+        if (typeof Plotly === 'undefined') {
+            heatmapDiv.innerHTML = '<div class="text-secondary font-body-sm py-4">Plotly charting library unavailable offline.</div>';
+            return;
+        }
 
         // Namespaced as "{pdb_id}:{ligand_id}" (coordinator.py's _analyze_ligands) -
         // split into a two-line label so the axis reads as structure + ligand
@@ -615,8 +697,10 @@ export class LigandTab {
         
         if (this.ligandsList.length === 0) {
             select.innerHTML = `<option value="">No Ligands Loaded</option>`;
+            select.disabled = this.selectedPDBs.length === 0;
             return;
         }
+        select.disabled = false;
 
         const defaultOption = document.createElement('option');
         defaultOption.value = "";
@@ -714,11 +798,19 @@ export class LigandTab {
                 btn.textContent = 'Workspace';
                 desc.appendChild(btn);
                 desc.appendChild(document.createTextNode(' to analyze bound drugs, pocket geometry, and ChEMBL bioactivity.'));
-            } else if (this.ligandsList.length > 0) {
-                desc.appendChild(document.createTextNode('Select a bound ligand from the dropdown above to highlight its 3D pocket, contacts, and chemical bioactivity.'));
             } else {
-                desc.appendChild(document.createTextNode('No co-crystallized ligand detected — explore predicted surface cavities below or switch structures above.'));
+                desc.appendChild(document.createTextNode(
+                    this.ligandsList.length > 0
+                        ? 'Choose a bound ligand above to inspect its 3D binding pocket, interactions, and ChEMBL potency.'
+                        : 'Select candidate cavities or run PrankWeb geometry prediction below.'
+                ));
             }
+        }
+
+        const interactionsSection = this.element.querySelector('#ligand-interactions-section');
+        if (interactionsSection) {
+            const hideEmpty = this.selectedPDBs.length === 0 || this.ligandsList.length === 0;
+            interactionsSection.classList.toggle('hidden', hideEmpty);
         }
 
         const metricsRow = this.element.querySelector('#pocket-metrics-row');
@@ -733,7 +825,19 @@ export class LigandTab {
             d2Section.classList.remove('flex');
         }
 
-        this.element.querySelector('#ligand-chemistry-info').classList.add('hidden');
+        this.element.querySelector('#ligand-chemistry-info')?.classList.add('hidden');
+        const analogsInfo = this.element.querySelector('#ligand-analogs-info');
+        if (analogsInfo) {
+            analogsInfo.classList.add('hidden');
+            analogsInfo.classList.remove('flex');
+            analogsInfo.innerHTML = '';
+        }
+        const bioInfo = this.element.querySelector('#ligand-bioactivity-info');
+        if (bioInfo) {
+            bioInfo.classList.add('hidden');
+            bioInfo.classList.remove('flex');
+            bioInfo.innerHTML = '';
+        }
         this.element.querySelector('#interaction-count').innerText = "0 Found";
         this.lastContacts = [];
         
@@ -749,7 +853,9 @@ export class LigandTab {
     async loadInteractions(ligandId) {
         if (!this.element) return;
         this.selectedLigandId = ligandId;
-        
+        const reqToken = ++this._interactionToken;
+
+        const interactionsSection = this.element.querySelector('#ligand-interactions-section');
         const tableBody = this.element.querySelector('#interactions-table-body');
         const desc = this.element.querySelector('#ligand-pocket-desc');
         const countBadge = this.element.querySelector('#interaction-count');
@@ -760,10 +866,11 @@ export class LigandTab {
 
         if (!ligandId) {
             this.clearTable();
-            this.onLigandSelected(this.currentStructureIndex, ""); // Trigger reset styles on 3D viewport
+            this.onLigandSelected(this.currentStructureIndex, "");
             return;
         }
 
+        interactionsSection?.classList.remove('hidden');
         tableBody.innerHTML = `
             <tr>
                 <td colspan="5" class="text-center py-8 text-secondary font-body-sm">
@@ -776,16 +883,21 @@ export class LigandTab {
         try {
             const targetPdbId = this.selectedPDBs[this.currentStructureIndex];
             const data = await fetchInteractions(targetPdbId, ligandId, this.currentRunId);
-            const metadata = data.interactions;
+            if (reqToken !== this._interactionToken || this.selectedLigandId !== ligandId) return;
+
+            const metadata = data?.interactions;
+            if (!metadata || metadata.error) {
+                throw new Error(metadata?.error || 'Could not compute interactions for this ligand.');
+            }
             const contacts = metadata.interactions || [];
             this.lastContacts = contacts;
 
-            // Trigger parent event to update 3D viewer binding site
             this.onLigandSelected(this.currentStructureIndex, ligandId, contacts, this.pocketColorMode);
 
-            desc.innerText = `Conserved catalytic pocket near ligand ${metadata.ligand}. Stable hydrophobic cluster showing coordinated interactions.`;
+            const hydroCount = contacts.filter(c => isHydrophobicResidue(c.resn || c.residue)).length;
+            const pct = contacts.length > 0 ? Math.round((hydroCount / contacts.length) * 100) : 0;
+            desc.innerText = `Detected ${contacts.length} contacting residue${contacts.length === 1 ? '' : 's'} near ${metadata.ligand || ligandId.split('_')[0]} (${pct}% hydrophobic lining).`;
 
-            // Fire-and-forget - doesn't block interaction-table rendering
             void this.loadLigandChemistry(ligandId);
 
             if (metadata.pocket_sasa || contacts.length > 0) {
@@ -799,8 +911,6 @@ export class LigandTab {
                     volumeBadge.innerText = `${estVol} Å³`;
                 }
                 if (hydroBadge) {
-                    const hydroCount = contacts.filter(c => isHydrophobicResidue(c.resn || c.residue)).length;
-                    const pct = contacts.length > 0 ? Math.round((hydroCount / contacts.length) * 100) : 0;
                     hydroBadge.innerText = `${pct}%`;
                 }
                 if (metricsRow) {
@@ -811,13 +921,27 @@ export class LigandTab {
                 metricsRow.classList.add('hidden');
             }
 
-            // Render 2D Interaction Schematic Map
             const mapContainer = this.element.querySelector('#ligand-2d-contact-map-container');
             const d2Section = this.element.querySelector('#ligand-2d-section');
+            const selectRowForResidue = (targetTr) => {
+                this.element.querySelectorAll('#interactions-table-body tr').forEach(row => {
+                    row.className = "hover:bg-surface-raised transition-colors cursor-pointer group";
+                    for (const td of row.querySelectorAll('td')) {
+                        td.classList.remove('text-tertiary', 'font-bold');
+                    }
+                });
+                if (targetTr) {
+                    targetTr.className = "row-selected cursor-pointer group";
+                    targetTr.querySelectorAll('td').forEach(td => td.classList.add('text-tertiary', 'font-bold'));
+                }
+            };
+
             if (mapContainer && d2Section && contacts.length > 0) {
                 d2Section.classList.remove('hidden');
                 d2Section.classList.add('flex');
-                render2DInteractionMap(mapContainer, metadata.ligand, contacts, (item) => {
+                render2DInteractionMap(mapContainer, metadata.ligand || ligandId.split('_')[0], contacts, (item) => {
+                    const matchRow = tableBody.querySelector(`tr[data-contact-resi="${item.resi}"]`);
+                    selectRowForResidue(matchRow);
                     this.onResidueSelected(this.currentStructureIndex, item.chain, item.resi, item.aligned_resi);
                 });
             } else if (d2Section) {
@@ -839,26 +963,27 @@ export class LigandTab {
                 contacts.forEach((item) => {
                     const tr = buildContactRow(item);
                     tr.className = "hover:bg-surface-raised transition-colors cursor-pointer group";
+                    tr.dataset.contactResi = String(item.resi ?? '');
+                    tr.setAttribute('tabindex', '0');
+                    tr.setAttribute('role', 'button');
 
-                    tr.addEventListener('click', () => {
-                        // Highlight table row
-                        this.element.querySelectorAll('#interactions-table-body tr').forEach(row => {
-                            row.className = "hover:bg-surface-raised transition-colors cursor-pointer group";
-                            for (const td of row.querySelectorAll('td')) {
-                                td.classList.remove('text-tertiary', 'font-bold');
-                            }
-                        });
-                        tr.className = "row-selected cursor-pointer group";
-                        tr.querySelectorAll('td').forEach(td => td.classList.add('text-tertiary', 'font-bold'));
-
-                        // Callback to highlight in 3D
+                    const activateRow = () => {
+                        selectRowForResidue(tr);
                         this.onResidueSelected(this.currentStructureIndex, item.chain, item.resi, item.aligned_resi);
+                    };
+                    tr.addEventListener('click', activateRow);
+                    tr.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            activateRow();
+                        }
                     });
 
                     tableBody.appendChild(tr);
                 });
             }
         } catch (err) {
+            if (reqToken !== this._interactionToken) return;
             console.error("Failed to load interactions:", err);
             tableBody.innerHTML = `
                 <tr>
@@ -870,17 +995,13 @@ export class LigandTab {
         }
     }
 
-    // Resolves "what is this ligand?" via RCSB's Chemical Component
-    // Dictionary - independent of the interaction analysis above (a slow
-    // or failed lookup here never blocks it). ligandsList already carries
-    // the bare 3-letter code as `.name` (the composite ligandId is
-    // RESNAME_CHAIN_RESI, not directly usable for a chemistry lookup).
     async loadLigandChemistry(ligandId) {
         const info = this.element.querySelector('#ligand-chemistry-info');
         const analogsInfo = this.element.querySelector('#ligand-analogs-info');
         const bioactivityInfo = this.element.querySelector('#ligand-bioactivity-info');
         if (!info) return;
 
+        const chemToken = ++this._chemToken;
         const ligand = this.ligandsList.find(l => l.id === ligandId);
         const code = ligand ? ligand.name : ligandId.split('_')[0];
 
@@ -899,6 +1020,7 @@ export class LigandTab {
 
         try {
             const data = await fetchLigandInfo(code);
+            if (chemToken !== this._chemToken || this.selectedLigandId !== ligandId) return;
             if (!data.chemistry) {
                 info.textContent = `${code}: no chemistry data found.`;
                 return;
@@ -910,6 +1032,7 @@ export class LigandTab {
             this.renderLigandAnalogs(data.pubchem_analogs);
             this.renderLigandBioactivity(data.chembl_bioactivity);
         } catch (err) {
+            if (chemToken !== this._chemToken) return;
             console.error("Failed to load ligand chemistry:", err);
             info.textContent = `${code}: chemistry lookup failed.`;
         }

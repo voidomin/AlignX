@@ -1,7 +1,36 @@
 // VITE_API_BASE points the built SPA at a separately-hosted backend (e.g.
 // Vercel frontend + Render backend) - unset in local dev, where Vite's dev
 // server and the FastAPI backend are both on 127.0.0.1.
-const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
+function resolveApiBase() {
+    if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE;
+    if (import.meta.env.DEV) return "http://127.0.0.1:8000";
+    const origin = globalThis.location?.origin;
+    return origin && origin !== "null" ? origin : "http://127.0.0.1:8000";
+}
+
+const API_BASE = resolveApiBase();
+
+async function parseErrorResponse(res, fallbackMessage) {
+    try {
+        const errData = await res.json();
+        const detail = errData?.detail;
+        if (typeof detail === 'string' && detail.trim()) return detail;
+        if (Array.isArray(detail) && detail.length > 0) {
+            return detail.map(d => (typeof d === 'string' ? d : d?.msg || JSON.stringify(d))).join('; ');
+        }
+    } catch {
+        // Ignore non-JSON error bodies (e.g. proxy 502 HTML/text)
+    }
+    return `${fallbackMessage} (${res.status})`;
+}
+
+async function fetchJson(url, options, fallbackMessage) {
+    const res = await fetch(url, options);
+    if (!res.ok) {
+        throw new Error(await parseErrorResponse(res, fallbackMessage));
+    }
+    return res.json();
+}
 // Not const: a shared run link (getShareLink()) carries its own api_key as a
 // URL param when ALIGNX_API_KEY is set, since the recipient's build has no
 // way to know the deployment's key at build time - main.js calls
@@ -96,61 +125,36 @@ function assertValidPdbId(id, fieldName) {
     if (!isValidPdbId(id)) {
         throw new Error(`Invalid ${fieldName}: ${JSON.stringify(id)}`);
     }
-    return id;
+    return (id || "").trim().toUpperCase();
 }
 
-// priority: 'low' (Fetch Priority API, ignored harmlessly where unsupported)
-// deprioritizes this background status poll behind user-driven requests
-// (chain loads, alignment runs, dashboard stats) competing for the
-// browser's limited per-host connection pool.
 export async function fetchHealth() {
-    const res = await fetch(buildUrl('/health'), { priority: 'low' });
-    if (!res.ok) throw new Error("Health check failed");
-    return res.json();
+    return fetchJson(buildUrl('/health'), { priority: 'low' }, "Health check failed");
 }
 
 export async function fetchSuggestions(q) {
-    const res = await fetch(buildUrl('/api/suggest', { q }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Suggestions fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/suggest', { q }), { headers: authHeaders() }, "Suggestions fetch failed");
 }
 
 export async function searchStructuresByText(q, limit = 8) {
-    const res = await fetch(buildUrl('/api/search-text', { q, limit }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Plain-English search failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/search-text', { q, limit }), { headers: authHeaders() }, "Plain-English search failed");
 }
 
 export async function fetchChains(pdbIds) {
-    const res = await fetch(buildUrl('/api/chains'), {
+    return fetchJson(buildUrl('/api/chains'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ pdb_ids: pdbIds })
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Chains fetch failed");
-    }
-    return res.json();
+    }, "Chains fetch failed");
 }
 
-// A "reference vs many" pairwise batch screen - one reference structure
-// diffed independently against every target, ranked by TM-score. Distinct
-// from the N-way Mustang alignment/comparison workflow: no shared
-// superposition, no 3D view, just a ranked table - see
-// src.backend.api.screen_structures / tm_score_calculator.calculate_pairwise_tm_score.
 export async function screenStructures(referencePdbId, targetPdbIds) {
     referencePdbId = assertValidPdbId(referencePdbId, 'referencePdbId');
-    const res = await fetch(buildUrl('/api/screen'), {
+    return fetchJson(buildUrl('/api/screen'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ reference_pdb_id: referencePdbId, target_pdb_ids: targetPdbIds })
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Structure screen failed");
-    }
-    return res.json();
+    }, "Structure screen failed");
 }
 
 export async function uploadStructure(file) {
@@ -159,38 +163,23 @@ export async function uploadStructure(file) {
 
     // No Content-Type header here - the browser sets its own multipart
     // boundary on FormData bodies; overriding it would break the upload.
-    const res = await fetch(buildUrl('/api/upload'), {
+    return fetchJson(buildUrl('/api/upload'), {
         method: 'POST',
         headers: authHeaders(),
         body: formData
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Upload failed");
-    }
-    return res.json();
+    }, "Upload failed");
 }
 
-// Real ab-initio structure prediction directly from a raw amino-acid
-// sequence via ESM Atlas's public ESMFold API - no existing accession
-// needed, unlike every other structure source. Synchronous (not a
-// background job): returns the same {"chains": {...}} shape
-// uploadStructure() does.
 export async function predictFromSequence(sequence) {
-    const res = await fetch(buildUrl('/api/fold-sequence'), {
+    return fetchJson(buildUrl('/api/fold-sequence'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ sequence })
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Structure prediction failed");
-    }
-    return res.json();
+    }, "Structure prediction failed");
 }
 
 export async function runAlignment(pdbIds, chainSelections, removeWater, removeHeteroatoms) {
-    const res = await fetch(buildUrl('/api/jobs/align'), {
+    return fetchJson(buildUrl('/api/jobs/align'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
@@ -199,22 +188,12 @@ export async function runAlignment(pdbIds, chainSelections, removeWater, removeH
             remove_water: removeWater,
             remove_heteroatoms: removeHeteroatoms
         })
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Alignment submission failed");
-    }
-    return res.json();
+    }, "Alignment submission failed");
 }
 
 export async function fetchJobStatus(jobId) {
     jobId = assertSafeSegment(jobId, 'jobId');
-    const res = await fetch(buildUrl(`/api/jobs/${jobId}`), { headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Job status fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl(`/api/jobs/${jobId}`), { headers: authHeaders() }, "Job status fetch failed");
 }
 
 export async function pollJobUntilDone(jobId, { intervalMs = 1500, onTick = null } = {}) {
@@ -237,92 +216,50 @@ export async function pollJobUntilDone(jobId, { intervalMs = 1500, onTick = null
 export async function submitClustalOmegaJob(sequences, webhookUrl) {
     const body = { sequences };
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/clustalo'), {
+    return fetchJson(buildUrl('/api/jobs/clustalo'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Clustal Omega submission failed");
-    }
-    return res.json();
+    }, "Clustal Omega submission failed");
 }
 
-// Real per-column evolutionary conservation via NCBI BLAST homolog search -
-// see blast_client.py. `sequence` should be one structure's own raw (ungapped)
-// sequence; the job searches for real homologs and scores conservation per
-// query position from their real alignments. Real BLAST searches commonly
-// take several minutes - poll the returned job_id with pollJobUntilDone()
-// using a generous interval. The completed job's `conservation_profile`
-// field is a list of {position, conservation, num_homologs, most_common}.
 export async function submitConservationJob(sequence, webhookUrl) {
     const body = { sequence };
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/conservation'), {
+    return fetchJson(buildUrl('/api/jobs/conservation'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Conservation search submission failed");
-    }
-    return res.json();
+    }, "Conservation search submission failed");
 }
 
-// Real mutation-stability (ddG) prediction via DDMut - see ddmut_client.py.
-// resi/chain are the structure's own author numbering (matching
-// fetchMutationImpact's convention); the wildtype residue is read
-// server-side directly from the structure's file, not resolved via
-// UniProt, so this works for any structure source. Poll the returned
-// job_id with pollJobUntilDone(); the completed job's `prediction.prediction`
-// field is the real predicted ddG in kcal/mol (DDMut's own convention:
-// positive = stabilizing, negative = destabilizing).
-export async function submitDdgStabilityJob(pdbId, chain, resi, mutant, webhookUrl) {
+export async function submitDdgStabilityJob(pdbId, chain, resi, mutant, webhookUrl, runId, sessionId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     chain = assertSafeSegment(chain, 'chain');
     const body = { pdb_id: pdbId, chain, resi, mutant };
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/ddg-stability'), {
+    if (runId) body.run_id = assertSafeSegment(runId, 'runId');
+    if (sessionId) body.session_id = assertSafeSegment(sessionId, 'sessionId');
+    return fetchJson(buildUrl('/api/jobs/ddg-stability'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Stability prediction submission failed");
-    }
-    return res.json();
+    }, "Stability prediction submission failed");
 }
 
-// Real geometric pocket detection via PrankWeb - see prankweb_client.py.
-// A second, slower, opt-in action alongside the existing fast, synchronous
-// fetchPockets heuristic finder, the same relationship submitDdgStabilityJob
-// has to the existing fast/synchronous mutation-impact lookup.
 export async function submitPrankwebJob(pdbId, runId, sessionId, webhookUrl) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const body = { pdb_id: pdbId };
     if (runId) body.run_id = assertSafeSegment(runId, 'runId');
     if (sessionId) body.session_id = assertSafeSegment(sessionId, 'sessionId');
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/pocket-detection'), {
+    return fetchJson(buildUrl('/api/jobs/pocket-detection'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Pocket detection submission failed");
-    }
-    return res.json();
+    }, "Pocket detection submission failed");
 }
 
-// Real domain/GO-term annotation via InterProScan5, from a structure's
-// own sequence (extracted server-side) - see interproscan_client.py/
-// api.py's _extract_structure_sequence. The one annotation path
-// available for structures with no resolvable UniProt accession at all
-// (ESM Atlas/uploaded/ESMFold-predicted structures).
 export async function submitInterproscanJob(pdbId, chain, runId, sessionId, webhookUrl) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const body = { pdb_id: pdbId };
@@ -330,106 +267,67 @@ export async function submitInterproscanJob(pdbId, chain, runId, sessionId, webh
     if (runId) body.run_id = assertSafeSegment(runId, 'runId');
     if (sessionId) body.session_id = assertSafeSegment(sessionId, 'sessionId');
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/sequence-annotation'), {
+    return fetchJson(buildUrl('/api/jobs/sequence-annotation'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Sequence annotation submission failed");
-    }
-    return res.json();
+    }, "Sequence annotation submission failed");
 }
 
 export async function submitDiscoveryJob(pdbId, databases, webhookUrl) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
     const body = { pdb_id: pdbId };
     if (databases && databases.length > 0) body.databases = databases;
     if (webhookUrl) body.webhook_url = webhookUrl;
-    const res = await fetch(buildUrl('/api/jobs/discover'), {
+    return fetchJson(buildUrl('/api/jobs/discover'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Discovery submission failed");
-    }
-    return res.json();
+    }, "Discovery submission failed");
 }
 
 export async function fetchClusters(rmsdDf, threshold) {
-    const res = await fetch(buildUrl('/api/clusters'), {
+    return fetchJson(buildUrl('/api/clusters'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ rmsd_df: rmsdDf, threshold })
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Clusters fetch failed");
-    }
-    return res.json();
+    }, "Clusters fetch failed");
 }
 
 export async function fetchComparisonRuns(excludeRunId) {
-    excludeRunId = excludeRunId ? assertSafeSegment(excludeRunId, 'excludeRunId') : '';
-    const res = await fetch(buildUrl('/api/comparison/runs', { exclude_run_id: excludeRunId }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Comparison runs fetch failed");
-    return res.json();
+    const params = excludeRunId ? { exclude_run_id: assertSafeSegment(excludeRunId, 'excludeRunId') } : undefined;
+    return fetchJson(buildUrl('/api/comparison/runs', params), { headers: authHeaders() }, "Comparison runs fetch failed");
 }
 
 export async function fetchComparison(currentRunId, targetRunId) {
     currentRunId = assertSafeSegment(currentRunId, 'currentRunId');
     targetRunId = assertSafeSegment(targetRunId, 'targetRunId');
-    const res = await fetch(
+    return fetchJson(
         buildUrl('/api/comparison', { current_run_id: currentRunId, target_run_id: targetRunId }),
-        { headers: authHeaders() }
+        { headers: authHeaders() },
+        "Comparison fetch failed"
     );
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Comparison fetch failed");
-    }
-    return res.json();
 }
 
-// runId is optional (Discover-mode/uploaded structures reachable in the raw
-// download folder have no run at all) - the backend already treats it as
-// optional, resolving the raw folder first regardless.
 export async function fetchLigands(pdbId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     if (ensureDownloaded) params.ensure_downloaded = 'true';
-    const res = await fetch(buildUrl('/api/ligands', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Ligands fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/ligands', params), { headers: authHeaders() }, "Ligands fetch failed");
 }
 
-// Resolves a bare 3-letter ligand/HETATM code (not the composite
-// RESNAME_CHAIN_RESI id fetchLigands() returns) to real chemistry - name,
-// formula, SMILES - via RCSB's Chemical Component Dictionary. Not tied to
-// any structure/run - works from the ligand code alone. Always returns
-// { ligand_code, chemistry } - chemistry is null if nothing resolved,
-// never a 404, so callers don't need a special error path for that case.
 export async function fetchLigandInfo(ligandCode) {
     ligandCode = assertSafeSegment(ligandCode, 'ligandCode');
-    const res = await fetch(buildUrl('/api/ligand-info', { ligand_code: ligandCode }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Ligand info fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/ligand-info', { ligand_code: ligandCode }), { headers: authHeaders() }, "Ligand info fetch failed");
 }
 
-// Heuristic candidate-pocket detection for a structure with no real bound
-// ligand (see src/backend/ligand_analyzer.py's find_candidate_pockets) -
-// not a validated tool-grade result, so callers should only reach for this
-// once fetchLigands() has already come back empty.
 export async function fetchPockets(pdbId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     if (ensureDownloaded) params.ensure_downloaded = 'true';
-    const res = await fetch(buildUrl('/api/pockets', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Pocket detection failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/pockets', params), { headers: authHeaders() }, "Pocket detection failed");
 }
 
 export async function fetchInteractions(pdbId, ligandId, runId, ensureDownloaded = !runId) {
@@ -438,40 +336,23 @@ export async function fetchInteractions(pdbId, ligandId, runId, ensureDownloaded
     const params = { pdb_id: pdbId, ligand_id: ligandId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     if (ensureDownloaded) params.ensure_downloaded = 'true';
-    const res = await fetch(buildUrl('/api/interactions', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Interactions fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/interactions', params), { headers: authHeaders() }, "Interactions fetch failed");
 }
 
-// See fetchHealth's note on priority: 'low' - same rationale.
 export async function fetchMemoryStats() {
-    const res = await fetch(buildUrl('/api/memory'), { headers: authHeaders(), priority: 'low' });
-    if (!res.ok) throw new Error("Memory stats fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/memory'), { headers: authHeaders(), priority: 'low' }, "Memory stats fetch failed");
 }
 
 export async function triggerClearMemory() {
-    const res = await fetch(buildUrl('/api/memory/clear'), { method: 'POST', headers: authHeaders() });
-    if (!res.ok) throw new Error("Clear memory execution failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/memory/clear'), { method: 'POST', headers: authHeaders() }, "Clear memory execution failed");
 }
 
 export async function fetchRun(runId) {
     runId = assertSafeSegment(runId, 'runId');
-    const res = await fetch(buildUrl(`/api/runs/${runId}`), { headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Run fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl(`/api/runs/${runId}`), { headers: authHeaders() }, "Run fetch failed");
 }
 
 export function getShareLink(runId) {
-    // A shared link points at this same SPA's own origin with a query
-    // param main.js checks on load - it's world-readable by design (see
-    // docs/ROADMAP_V4.md Phase 4/1), not gated by session_id. withApiKey()
-    // carries the API key through when one is set, matching every other
-    // shareable download link (getAlignmentPdbUrl, getAlignmentFastaUrl, etc).
     runId = assertSafeSegment(runId, 'runId');
     const url = new URL(window.location.origin);
     url.searchParams.set('shared_run', runId);
@@ -479,61 +360,36 @@ export function getShareLink(runId) {
 }
 
 export async function fetchHistory(limit = 20, offset = 0) {
-    const res = await fetch(buildUrl('/api/history', { limit, offset }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("History fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/history', { limit, offset }), { headers: authHeaders() }, "History fetch failed");
 }
 
 export async function deleteRun(runId) {
     runId = assertSafeSegment(runId, 'runId');
-    const res = await fetch(buildUrl(`/api/history/${runId}`), { method: 'DELETE', headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Failed to delete run");
-    }
-    return res.json();
+    return fetchJson(buildUrl(`/api/history/${runId}`), { method: 'DELETE', headers: authHeaders() }, "Failed to delete run");
 }
 
-// Adds/updates a run's free-text notes and/or tags, stored in the run's
-// existing metadata (see HistoryDatabase.update_run_notes - no schema
-// change involved). Pass notes/tags as null to leave that field untouched;
-// pass "" or [] to explicitly clear it.
 export async function updateRunNotes(runId, { notes, tags } = {}) {
     runId = assertSafeSegment(runId, 'runId');
-    const res = await fetch(buildUrl(`/api/history/${runId}/notes`), {
+    return fetchJson(buildUrl(`/api/history/${runId}/notes`), {
         method: 'PUT',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ notes: notes ?? null, tags: tags ?? null }),
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Failed to update run notes");
-    }
-    return res.json();
+    }, "Failed to update run notes");
 }
 
 export async function clearAllHistory() {
-    const res = await fetch(buildUrl('/api/history'), { method: 'DELETE', headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Failed to clear history");
-    }
-    return res.json();
+    return fetchJson(buildUrl('/api/history'), { method: 'DELETE', headers: authHeaders() }, "Failed to clear history");
 }
 
 export async function fetchStats() {
-    const res = await fetch(buildUrl('/api/stats'), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Stats fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/stats'), { headers: authHeaders() }, "Stats fetch failed");
 }
 
 export async function fetchSequence(runId, motif) {
     runId = assertSafeSegment(runId, 'runId');
     const params = { run_id: runId };
     if (motif) params.motif = motif;
-    const res = await fetch(buildUrl('/api/sequence', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Sequence alignment fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/sequence', params), { headers: authHeaders() }, "Sequence alignment fetch failed");
 }
 
 export function getAlignmentPdbUrl(runId) {
@@ -563,11 +419,12 @@ export function getMorphFramesUrl(runId, pdbIdA, pdbIdB, numFrames) {
 // completed Compare-mode run), this resolves any downloaded structure by
 // id alone - e.g. a Discover-mode query structure that was never part of
 // an alignment - via the same backend lookup /api/ligands already uses.
-export function getStructureFileUrl(pdbId, sessionId, ensureDownloaded = false) {
+export function getStructureFileUrl(pdbId, sessionId, ensureDownloaded = false, runId = null) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (sessionId) params.session_id = assertSafeSegment(sessionId, 'sessionId');
     if (ensureDownloaded) params.ensure_downloaded = 'true';
+    if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     return withApiKey(buildUrl('/api/structure-file', params));
 }
 
@@ -643,86 +500,47 @@ export async function fetchAnnotations(pdbId, chain) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (chain) params.chain = assertSafeSegment(chain, 'chain');
-    const res = await fetch(buildUrl('/api/annotations', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Annotation fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/annotations', params), { headers: authHeaders() }, "Annotation fetch failed");
 }
 
-// wwPDB/PDBe validation metrics (clashscore, Ramachandran/rotamer outlier
-// percentiles) for a real, experimentally-solved PDB entry. Always returns
-// { pdb_id, validation } - validation is null for non-"pdb"-source
-// structures (AlphaFold/SWISS-MODEL/ESMFold have no experimental
-// validation report) rather than a 404, so callers don't need a special
-// error path for that expected case.
-// Maps a structure's own author-numbered residue to its real UniProt
-// position, then looks up the real wild-type residue/gene from UniProt and
-// (if a matching record exists) the real ClinVar clinical significance of
-// the wildtype->mutant substitution - see AnnotationAggregator.
-// resolve_structure_uniprot_position()/fetch_clinvar_significance().
 export async function fetchMutationImpact(pdbId, chain, resi, mutant) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     chain = assertSafeSegment(chain, 'chain');
-    const params = { pdb_id: pdbId, chain, resi, mutant };
-    const res = await fetch(buildUrl('/api/mutation-impact', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Mutation impact fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/mutation-impact', { pdb_id: pdbId, chain, resi, mutant }), { headers: authHeaders() }, "Mutation impact fetch failed");
 }
 
 export async function fetchValidation(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
-    const res = await fetch(buildUrl('/api/validation', { pdb_id: pdbId }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Validation fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/validation', { pdb_id: pdbId }), { headers: authHeaders() }, "Validation fetch failed");
 }
 
-// Standalone per-structure QC (Ramachandran + secondary structure +, for
-// real PDB entries, wwPDB validation) - no alignment required, unlike the
-// same computations inside a completed run's results. Powers the Workspace
-// tab's "Run QC on all" sweep.
 export async function fetchQc(pdbId, runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
-    const res = await fetch(buildUrl('/api/qc', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("QC fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/qc', params), { headers: authHeaders() }, "QC fetch failed");
 }
 
-// One structure's own CA-CA contact map from a completed run's alignment -
-// see rmsd_calculator.get_structure_contact_map(). Returns either a dense
-// `matrix` or, above the residue cap, a sparse `contacts` list - never both.
 export async function fetchRunsTrend(runIds) {
-    const res = await fetch(buildUrl('/api/runs/trend'), {
+    return fetchJson(buildUrl('/api/runs/trend'), {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ run_ids: runIds }),
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Run trend fetch failed");
-    }
-    return res.json();
+    }, "Run trend fetch failed");
 }
 
 export async function fetchMutationTolerance(pdbId, chain) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (chain) params.chain = assertSafeSegment(chain, 'chain');
-    const res = await fetch(buildUrl('/api/mutation-tolerance', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Mutation tolerance fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/mutation-tolerance', params), { headers: authHeaders() }, "Mutation tolerance fetch failed");
 }
 
-// Real sequence-based intrinsic-disorder prediction (MobiDB) - see the
-// backend's AnnotationAggregator.aggregate_disorder_prediction(). Same
-// shape as fetchMutationTolerance above.
 export async function fetchDisorderPrediction(pdbId, chain) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (chain) params.chain = assertSafeSegment(chain, 'chain');
-    const res = await fetch(buildUrl('/api/disorder', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Disorder prediction fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/disorder', params), { headers: authHeaders() }, "Disorder prediction fetch failed");
 }
 
 // Real-time Gaussian Network Model flexibility prediction - see the
@@ -735,66 +553,35 @@ export async function fetchFlexibility(pdbId, runId, sessionId) {
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     if (sessionId) params.session_id = assertSafeSegment(sessionId, 'sessionId');
-    const res = await fetch(buildUrl('/api/flexibility', params), { headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Flexibility prediction fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl('/api/flexibility', params), { headers: authHeaders() }, "Flexibility prediction fetch failed");
 }
 
-// Real-time all-atom steric-clash detection - see the backend's
-// clash_calculator.calculate_clash_score(). No external service call at
-// all, same run_id/session_id resolution fetchFlexibility uses - fills
-// the gap left by fetchQc's wwPDB-only clashscore, which only exists for
-// real PDB entries. A rough sanity check against that number, not a
-// reproduction of it (excludes hydrogens entirely, so it can read much
-// lower for an older/poorly-refined structure).
 export async function fetchClashScore(pdbId, runId, sessionId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
     if (sessionId) params.session_id = assertSafeSegment(sessionId, 'sessionId');
-    const res = await fetch(buildUrl('/api/clash-score', params), { headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Clash score fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl('/api/clash-score', params), { headers: authHeaders() }, "Clash score fetch failed");
 }
 
 export async function fetchCathClassification(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
-    const res = await fetch(buildUrl('/api/cath', { pdb_id: pdbId }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("CATH classification fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/cath', { pdb_id: pdbId }), { headers: authHeaders() }, "CATH classification fetch failed");
 }
 
 export async function fetchAssemblyInfo(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
-    const res = await fetch(buildUrl('/api/assembly', { pdb_id: pdbId }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Assembly info fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/assembly', { pdb_id: pdbId }), { headers: authHeaders() }, "Assembly info fetch failed");
 }
 
 export async function fetchPae(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
-    const res = await fetch(buildUrl('/api/pae', { pdb_id: pdbId }), { headers: authHeaders() });
-    if (!res.ok) throw new Error("PAE fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/pae', { pdb_id: pdbId }), { headers: authHeaders() }, "PAE fetch failed");
 }
 
-// Auto-split into rigid domains by connectivity in a structure's own real
-// PAE matrix - see pae_domain_calculator.py. A second, independent use of
-// the same PAE data fetchPae already surfaces.
 export async function fetchPaeDomains(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
-    const res = await fetch(buildUrl('/api/pae-domains', { pdb_id: pdbId }), { headers: authHeaders() });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "PAE domain segmentation fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl('/api/pae-domains', { pdb_id: pdbId }), { headers: authHeaders() }, "PAE domain segmentation fetch failed");
 }
 
 export async function fetchContactMap(runId, pdbId, threshold) {
@@ -802,23 +589,15 @@ export async function fetchContactMap(runId, pdbId, threshold) {
     pdbId = assertSafeSegment(pdbId, 'pdbId');
     const params = { run_id: runId, pdb_id: pdbId };
     if (threshold !== undefined) params.threshold = threshold;
-    const res = await fetch(buildUrl('/api/contact-map', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Contact map fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/contact-map', params), { headers: authHeaders() }, "Contact map fetch failed");
 }
 
-// Difference-distance matrix between two structures in a completed run's
-// alignment - see rmsd_calculator.get_difference_distance_matrix(). Returns
-// either a dense `matrix` or, above the column cap, a sparse `differences`
-// list - never both.
 export async function fetchDifferenceDistance(runId, pdbIdA, pdbIdB) {
     runId = assertSafeSegment(runId, 'runId');
     pdbIdA = assertSafeSegment(pdbIdA, 'pdbIdA');
     pdbIdB = assertSafeSegment(pdbIdB, 'pdbIdB');
     const params = { run_id: runId, pdb_id_a: pdbIdA, pdb_id_b: pdbIdB };
-    const res = await fetch(buildUrl('/api/difference-distance', params), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Difference-distance fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/difference-distance', params), { headers: authHeaders() }, "Difference-distance fetch failed");
 }
 
 export async function fetchInterface(pdbId, chainA, chainB, runId) {
@@ -827,44 +606,23 @@ export async function fetchInterface(pdbId, chainA, chainB, runId) {
     chainB = assertSafeSegment(chainB, 'chainB');
     const params = { pdb_id: pdbId, chain_a: chainA, chain_b: chainB };
     if (runId) params.run_id = assertSafeSegment(runId, 'runId');
-    const res = await fetch(
-        buildUrl('/api/interface', params),
-        { headers: authHeaders() }
-    );
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || "Interface analysis fetch failed");
-    }
-    return res.json();
+    return fetchJson(buildUrl('/api/interface', params), { headers: authHeaders() }, "Interface analysis fetch failed");
 }
 
 export async function fetchSettings() {
-    const res = await fetch(buildUrl('/api/settings'), { headers: authHeaders() });
-    if (!res.ok) throw new Error("Settings fetch failed");
-    return res.json();
+    return fetchJson(buildUrl('/api/settings'), { headers: authHeaders() }, "Settings fetch failed");
 }
 
 export async function saveSettings(settings) {
-    const res = await fetch(buildUrl('/api/settings'), {
+    return fetchJson(buildUrl('/api/settings'), {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(settings),
-    });
-    if (!res.ok) {
-        const errData = await res.json();
-        const detail = errData.detail;
-        throw new Error(typeof detail === 'string' ? detail : "Failed to save settings");
-    }
-    return res.json();
+    }, "Failed to save settings");
 }
 
 export async function resetSettings() {
-    const res = await fetch(buildUrl('/api/settings/reset'), {
-        method: 'POST',
-        headers: authHeaders(),
-    });
-    if (!res.ok) throw new Error("Failed to reset settings");
-    return res.json();
+    return fetchJson(buildUrl('/api/settings/reset'), { method: 'POST', headers: authHeaders() }, "Failed to reset settings");
 }
 
 export function getDiscoveryReportUrl(runId) {

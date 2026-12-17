@@ -82,7 +82,12 @@ describe('ComparisonTab', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
 
         expect(fetchComparison).toHaveBeenCalledWith('run_current', 'run_a');
-        expect(global.Plotly.newPlot).toHaveBeenCalled();
+        expect(global.Plotly.newPlot).toHaveBeenCalledWith(
+            expect.anything(),
+            [expect.objectContaining({ colorscale: 'RdBu', reversescale: true, zmid: 0 })],
+            expect.any(Object),
+            expect.any(Object)
+        );
         const html = tab.element.querySelector('#comparison-results-container').innerHTML;
         expect(html).toContain('0.500');
         expect(html).toContain('1.500');

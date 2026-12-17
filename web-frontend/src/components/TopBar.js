@@ -47,9 +47,9 @@ export class TopBar {
 
     render() {
         const header = document.createElement('header');
-        header.className = "sticky top-0 z-50 bg-surface/90 backdrop-blur-md border-b border-border/80 shrink-0";
+        header.className = "sticky top-0 z-50 bg-surface border-b border-border shrink-0";
         header.innerHTML = `
-            <div class="max-w-[1600px] mx-auto px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
+            <div class="max-w-[1600px] mx-auto px-4 lg:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
                 <div class="flex items-center gap-2.5 shrink-0">
                     <svg class="w-6 h-6 shrink-0" viewBox="0 0 64 64" fill="none" aria-label="StructScope logo" role="img">
                         <rect width="64" height="64" rx="14" fill="#1E1813" stroke="#2C2620" stroke-width="2"/>
@@ -74,9 +74,10 @@ export class TopBar {
                     <button id="topbar-scroll-left" class="hidden shrink-0 w-8 h-8 items-center justify-center rounded-md bg-surface border border-border-subtle text-secondary hover:text-primary transition-colors mr-1" title="Scroll tabs left" aria-label="Scroll tabs left">
                         <span class="material-symbols-outlined text-[16px]">chevron_left</span>
                     </button>
-                    <nav id="topbar-tabs" role="tablist" class="flex items-center gap-1 min-w-0 overflow-x-auto scroll-smooth">
+                    <nav id="topbar-tabs" role="tablist" class="flex items-center gap-1 min-w-0 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                         ${TABS.map((t, i) => `
                             ${i > 0 && t.group !== TABS[i - 1].group ? '<div class="w-px h-5 bg-border-subtle mx-1.5 shrink-0" aria-hidden="true"></div>' : ''}
+                            ${t.group === 'Results' && t.key === 'ligands' ? '<span id="topbar-results-dot" class="hidden 2xl:hidden w-1.5 h-1.5 rounded-full bg-accent shrink-0 mr-0.5" title="Active alignment results ready" aria-hidden="true"></span>' : ''}
                             ${t.stageLabel ? `<span data-group-label="${t.group}" class="hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-muted select-none whitespace-nowrap" aria-hidden="true">${t.stageLabel}</span>` : ''}
                             <button data-tab="${t.key}" role="tab" class="tab-trigger px-2.5 py-1.5 rounded-md font-label-md text-label-md whitespace-nowrap transition-colors" aria-selected="${t.key === 'workspace'}" tabindex="${t.key === 'workspace' ? '0' : '-1'}">${t.label}</button>
                         `).join('')}
@@ -125,7 +126,7 @@ export class TopBar {
                             <span class="hidden xl:inline">System</span>
                             <span class="material-symbols-outlined text-[14px] transition-transform group-open:rotate-180">expand_more</span>
                         </summary>
-                        <div class="absolute right-0 mt-1.5 w-72 p-3 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-2.5 text-[11px]">
+                        <div class="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-lg bg-surface border border-border shadow-xl z-50 flex flex-col gap-2.5 text-[11px]">
                             <div class="flex items-center justify-between gap-2 pb-2 border-b border-border-subtle">
                                 <span id="topbar-health-status" class="text-secondary truncate">Alignment engine: Checking...</span>
                             </div>
@@ -194,6 +195,11 @@ export class TopBar {
         rightBtn.addEventListener('click', () => nav.scrollBy({ left: SCROLL_STEP, behavior: 'smooth' }));
         nav.addEventListener('scroll', updateArrows);
         window.addEventListener('resize', updateArrows);
+        if (typeof ResizeObserver !== 'undefined') {
+            this._tabResizeObserver = new ResizeObserver(updateArrows);
+            this._tabResizeObserver.observe(nav);
+        }
+        document.fonts?.ready?.then(updateArrows).catch(() => {});
 
         this._updateScrollArrows = updateArrows;
         requestAnimationFrame(updateArrows);
@@ -310,6 +316,11 @@ export class TopBar {
                 ? '2. Results <span class="w-1.5 h-1.5 rounded-full bg-accent inline-block" aria-hidden="true"></span>'
                 : '2. Results';
         }
+        const resultsDot = this.element.querySelector('#topbar-results-dot');
+        if (resultsDot) {
+            resultsDot.classList.toggle('hidden', !this.hasActiveRun);
+            resultsDot.classList.toggle('2xl:hidden', true);
+        }
 
         // Scrolling into view may change what's scrollable in either
         // direction - refresh the arrow affordance once the scroll settles.
@@ -379,6 +390,7 @@ export class TopBar {
         if (this._updateScrollArrows) {
             window.removeEventListener('resize', this._updateScrollArrows);
         }
+        this._tabResizeObserver?.disconnect();
         if (this._onDocClickClose) {
             document.removeEventListener('click', this._onDocClickClose);
         }

@@ -1023,7 +1023,7 @@ describe('WorkspaceTab', () => {
 
             expect(onPredictFromSequence).not.toHaveBeenCalled();
             expect(tab.element.querySelector('#workspace-predict-feedback').innerText)
-                .toBe('A sequence of at least 10 residues is required.');
+                .toBe('Enter 10–300 standard amino-acid letters (FASTA headers skipped automatically).');
         });
 
         it('calls onPredictFromSequence with the normalized sequence and reports success', async () => {
@@ -1441,9 +1441,13 @@ describe('WorkspaceTab', () => {
 
             const populatedTab = makeTab({ selectedPDBs: ['4RLT'] });
             populatedTab.render();
-            expect(populatedTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(false);
+            expect(populatedTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(true);
             expect(populatedTab.element.querySelector('#workspace-qc-disclosure').classList.contains('hidden')).toBe(false);
             expect(populatedTab.element.querySelector('#workspace-screen-disclosure').classList.contains('hidden')).toBe(false);
+
+            const twoTab = makeTab({ selectedPDBs: ['4RLT', '3UG9'] });
+            twoTab.render();
+            expect(twoTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(false);
         });
     });
 });

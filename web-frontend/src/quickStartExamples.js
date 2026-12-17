@@ -18,11 +18,11 @@ export const QUICK_START_EXAMPLES = [
         description: 'Discover how cancer drug targets switch shapes between active and inactive conformations.'
     },
     {
-        label: 'Trp-cage + AlphaFold',
-        pdbIds: ['1L2Y', 'AF-P69905-F1'],
+        label: 'Hemoglobin + AlphaFold',
+        pdbIds: ['4HHB', 'AF-P69905-F1'],
         tag: 'AI vs Wet Lab',
         icon: 'smart_toy',
-        description: 'Compare an experimental NMR-solved miniprotein against DeepMind AlphaFold predicted coordinates.'
+        description: 'Compare an experimental X-ray crystal structure of hemoglobin against DeepMind AlphaFold predicted coordinates.'
     },
     {
         label: 'COVID-19 Spike RBD',

@@ -13,14 +13,14 @@ export function showDesktopModal() {
     overlay.className = 'fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm transition-opacity duration-200';
 
     overlay.innerHTML = `
-        <div class="relative w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+        <div role="dialog" aria-modal="true" aria-labelledby="desktop-modal-title" class="relative w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
             <div class="flex items-start justify-between">
                 <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-lg bg-accent-muted flex items-center justify-center text-accent">
                         <span class="material-symbols-outlined text-[24px]">desktop_windows</span>
                     </div>
                     <div>
-                        <h3 class="font-headline-sm text-headline-sm font-bold text-primary">StructScope Desktop Edition</h3>
+                        <h3 id="desktop-modal-title" class="font-headline-sm text-headline-sm font-bold text-primary">StructScope Desktop Edition</h3>
                         <p class="font-body-sm text-body-sm text-secondary">Run unlimited alignments &amp; custom structures with 100% privacy on your own PC.</p>
                     </div>
                 </div>
@@ -93,8 +93,20 @@ cd AlignX &amp;&amp; python scripts/launch_desktop.py</pre>
     `;
 
     document.body.appendChild(overlay);
+    const previousFocus = document.activeElement;
 
-    const closeModal = () => overlay.remove();
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeModal();
+        }
+    };
+    const closeModal = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        overlay.remove();
+        previousFocus?.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
     const closeBtn = overlay.querySelector('#close-desktop-modal-btn');
     if (closeBtn) closeBtn.addEventListener('click', closeModal);
 
@@ -104,4 +116,5 @@ cd AlignX &amp;&amp; python scripts/launch_desktop.py</pre>
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) closeModal();
     });
+    closeBtn?.focus();
 }

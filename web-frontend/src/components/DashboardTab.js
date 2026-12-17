@@ -89,7 +89,7 @@ export class DashboardTab {
                         </div>
                         <div class="flex flex-col gap-0.5">
                             <span class="text-secondary text-[11px] uppercase font-mono">Hardware Acceleration</span>
-                            <span id="dashboard-webgl-status" class="font-mono text-success font-semibold">WebGL Active</span>
+                            <span id="dashboard-webgl-status" class="font-mono text-secondary font-semibold">Checking...</span>
                         </div>
                     </div>
                 </details>
@@ -98,9 +98,28 @@ export class DashboardTab {
         this.element = div;
         this.renderStoryTours();
         this.renderQuickStart();
+        this._updateWebglStatus();
         this._syncTelemetryDisclosure();
         void this.loadDashboardData();
         return div;
+    }
+
+    _updateWebglStatus() {
+        const el = this.element?.querySelector('#dashboard-webgl-status');
+        if (!el) return;
+        let hasWebGL;
+        try {
+            const canvas = document.createElement('canvas');
+            hasWebGL = Boolean(
+                canvas.getContext?.('webgl2') ||
+                canvas.getContext?.('webgl') ||
+                canvas.getContext?.('experimental-webgl')
+            );
+        } catch {
+            hasWebGL = false;
+        }
+        el.textContent = hasWebGL ? 'WebGL Active' : 'Unavailable / Disabled';
+        el.className = hasWebGL ? 'font-mono text-success font-semibold' : 'font-mono text-warning font-semibold';
     }
 
     _syncTelemetryDisclosure() {
@@ -152,15 +171,15 @@ export class DashboardTab {
             btn.innerHTML = `
                 <div class="flex items-center justify-between w-full">
                     <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
-                        <span class="material-symbols-outlined text-[18px] text-accent">${ex.icon || 'science'}</span>
-                        ${ex.label}
+                        <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(ex.icon || 'science')}</span>
+                        ${escapeHtml(ex.label)}
                     </span>
-                    <span class="px-2 py-0.5 rounded text-[10px] font-mono tracking-wide bg-surface-raised border border-border-subtle text-secondary">${ex.tag || 'Demo'}</span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono tracking-wide bg-surface-raised border border-border-subtle text-secondary">${escapeHtml(ex.tag || 'Demo')}</span>
                 </div>
-                <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${ex.description || ''}</span>
+                <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(ex.description || '')}</span>
                 <span class="font-mono text-[11px] text-muted mt-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-[13px]">dataset</span>
-                    ${ex.pdbIds.join(' + ')}
+                    ${escapeHtml(ex.pdbIds.join(' + '))}
                 </span>
             `;
             btn.addEventListener('click', () => this.onQuickStart(ex.pdbIds));
@@ -175,12 +194,21 @@ export class DashboardTab {
             const health = await fetchHealth();
             const engineEl = this.element.querySelector('#dashboard-engine-status');
             if (engineEl) {
-                engineEl.textContent = health.mustang_installed ? 'Mustang Native (Active)' : 'Mustang Fallback';
-                engineEl.className = health.mustang_installed ? 'font-mono text-success font-semibold' : 'font-mono text-warning font-semibold';
+                if (health.mustang_installed) {
+                    const via = health.mustang_backend === 'wsl' ? 'WSL' : 'Native';
+                    engineEl.textContent = `Mustang (${via})`;
+                    engineEl.className = 'font-mono text-success font-semibold';
+                } else {
+                    engineEl.textContent = 'Mustang Unavailable';
+                    engineEl.className = 'font-mono text-warning font-semibold';
+                }
             }
         } catch {
             const engineEl = this.element.querySelector('#dashboard-engine-status');
-            if (engineEl) engineEl.textContent = 'Offline / Unreachable';
+            if (engineEl) {
+                engineEl.textContent = 'Offline / Unreachable';
+                engineEl.className = 'font-mono text-error font-semibold';
+            }
         }
 
         try {
@@ -195,9 +223,9 @@ export class DashboardTab {
 
         try {
             const stats = await fetchStats();
-            this.element.querySelector('#stat-total-runs').textContent = stats.total_runs;
-            this.element.querySelector('#stat-total-proteins').textContent = stats.total_proteins_analyzed;
-            this.element.querySelector('#stat-cache-size').textContent = `${stats.cache_size_mb} MB`;
+            this.element.querySelector('#stat-total-runs').textContent = stats.total_runs ?? 0;
+            this.element.querySelector('#stat-total-proteins').textContent = stats.total_proteins_analyzed ?? 0;
+            this.element.querySelector('#stat-cache-size').textContent = `${stats.cache_size_mb ?? 0} MB`;
         } catch (err) {
             console.error("Failed to load dashboard stats:", err);
         }

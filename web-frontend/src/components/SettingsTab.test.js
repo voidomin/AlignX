@@ -114,4 +114,35 @@ describe('SettingsTab', () => {
         expect(tab.element.querySelector('#setting-max-proteins').value).toBe('20');
         expect(tab.element.querySelector('#settings-feedback').textContent).toContain('Defaults restored');
     });
+
+    it('rejects out-of-range numeric settings without calling saveSettings', async () => {
+        fetchSettings.mockResolvedValue(SAMPLE_SETTINGS);
+
+        const tab = new SettingsTab();
+        tab.render();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        tab.element.querySelector('#setting-max-proteins').value = '999';
+        tab.element.querySelector('#settings-save-btn').click();
+        await Promise.resolve();
+
+        expect(saveSettings).not.toHaveBeenCalled();
+        expect(tab.element.querySelector('#settings-feedback').textContent)
+            .toContain('Max proteins per run must be between 2 and 100');
+    });
+
+    it('locks controls and buttons in shared view mode', async () => {
+        fetchSettings.mockResolvedValue(SAMPLE_SETTINGS);
+
+        const tab = new SettingsTab({ isSharedView: true });
+        tab.render();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(tab.element.querySelector('#settings-save-btn').disabled).toBe(true);
+        expect(tab.element.querySelector('#setting-max-proteins').disabled).toBe(true);
+        await tab.save();
+        expect(saveSettings).not.toHaveBeenCalled();
+    });
 });

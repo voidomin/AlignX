@@ -94,8 +94,9 @@ describe('SequenceTab', () => {
         expect(fetchSequence).toHaveBeenCalledWith('run_123');
         const wrapper = tab.element.querySelector('#sequence-alignment-grid-wrapper');
         expect(wrapper.textContent).toContain('4RLT_A');
+        expect(wrapper.textContent).toContain('Position');
         expect(wrapper.textContent).toContain('Consensus');
-        expect(wrapper.querySelectorAll('table tbody tr')).toHaveLength(3); // 2 sequences + consensus row
+        expect(wrapper.querySelectorAll('table tbody tr')).toHaveLength(4); // Position ruler + 2 sequences + consensus row
     });
 
     it('shows an error message when sequence parsing fails', async () => {
@@ -442,7 +443,7 @@ describe('SequenceTab', () => {
             await Promise.resolve();
 
             expect(tab.element.querySelector('#clustalo-result-wrapper').textContent)
-                .toContain('Failed to run sequence-only alignment.');
+                .toContain('Failed to run sequence-only alignment: boom');
         });
 
         it('disables the button with no run loaded and re-enables it once one is set', () => {

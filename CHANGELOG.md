@@ -2,6 +2,15 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.0.2]
+
+Comprehensive Frontend & Backend Audit Fixes, Dropdown Layering, Header Spacing, and Application Footer:
+- **Fixed 3D Style Dropdown Layering & Stacking Context**: anchored `#viewer-style-picker` dropdown cleanly inside `#viewer-column` (`left-0`, `relative z-30`), removed the final `transform` from `fadeInScale` that trapped `#tab-content-pane` in a competing stacking context, and changed the desktop split grid wrapper to `lg:overflow-hidden` so `Viewer3D` toolbars and popovers never slip behind the left panel.
+- **Header Overlap & Application Footer**: switched `TopBar` to an opaque `bg-surface` backdrop with proper top spacing on `#tab-content-pane` (`py-4 lg:py-5`) and pill framing on `#workspace-pdb-count-badge` (`"0 Proteins"`), and added a persistent `#app-footer` bar with Lab Guide, Keyboard Shortcuts, Desktop Edition, and GitHub links.
+- **API & Cross-Tab State Synchronization**: replaced hardcoded localhost URLs with `resolveApiBase()`, standardized `parseErrorResponse` across all endpoints, added read-only `isSharedView` protections across Workspace/History/Settings, cleared stale results via `clearRunResults()`, synchronized single-structure ligand state with Workspace/3D preview, enforced `max_proteins` on both frontend and `/api/jobs/align`, and wired `AbortController` + monotonic load tokens across async viewer/annotation/chemical fetches.
+- **3D Viewer, Sequence, Ligand & Analytics Polish**: added bounding-sphere slab clipping, non-stack-overflow iterative range checks, HETATM/water handling in superposition mode, accessible `<button>` tooltips/modals (`role="dialog"`, `Escape`, focus restore, non-blocking toasts/confirms), position ruler and keyboard cells in `SequenceTab`, automatic Annotations loading, InterProScan5 cache persistence, and Plotly safety/resize handling.
+- **Backend mmCIF & Settings Fixes**: switched GNM flexibility (`flexibility_calculator.py`) and DDMut wildtype resolution (`api.py`) to `parse_structure_file()` for full `.cif` support, enabled Foldseek Discovery on `UPLOAD-*`/`PRED-*` structures, invalidated `MustangRunner` installation cache on settings updates, wired `heatmap_colormap` into `RMSDAnalyzer.generate_plotly_heatmap`, and added optional `?download=true` attachment headers on `/api/structure-file`.
+
 ## [4.0.1]
 
 UI/UX De-Clutter & 3D Viewer Layering Fix:

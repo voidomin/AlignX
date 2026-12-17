@@ -1,4 +1,5 @@
 import { fetchComparisonRuns, fetchComparison } from '../api';
+import { escapeHtml } from '../escapeHtml';
 
 export class ComparisonTab {
     currentRunId = null;
@@ -6,9 +7,13 @@ export class ComparisonTab {
     targetRunId = null;
     element = null;
     onGoToWorkspace = null;
+    isSharedView = false;
+    _updateToken = 0;
+    _isComparing = false;
 
     constructor(props = {}) {
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
+        this.isSharedView = Boolean(props.isSharedView);
     }
 
     render() {
@@ -47,6 +52,7 @@ export class ComparisonTab {
     }
 
     async updateResults(runId) {
+        const token = ++this._updateToken;
         this.currentRunId = runId;
         this.targetRunId = null;
         if (this.element) {
@@ -58,10 +64,24 @@ export class ComparisonTab {
             return;
         }
 
+        if (this.element) {
+            const controls = this.element.querySelector('#comparison-controls');
+            if (controls) {
+                controls.innerHTML = `
+                    <div class="text-center py-6 text-secondary font-body-sm">
+                        <span class="animate-spin material-symbols-outlined text-[18px]">sync</span>
+                        Loading past runs…
+                    </div>
+                `;
+            }
+        }
+
         try {
             const data = await fetchComparisonRuns(runId);
+            if (token !== this._updateToken) return;
             this.pastRuns = data.runs || [];
         } catch (err) {
+            if (token !== this._updateToken) return;
             console.error("Failed to load comparison run list:", err);
             this.pastRuns = [];
         }
@@ -118,8 +138,11 @@ export class ComparisonTab {
     }
 
     async runComparison() {
-        if (!this.currentRunId || !this.targetRunId) return;
+        if (!this.currentRunId || !this.targetRunId || this._isComparing) return;
+        const btn = this.element?.querySelector('#btn-run-comparison');
         const resultsContainer = this.element.querySelector('#comparison-results-container');
+        this._isComparing = true;
+        if (btn) btn.disabled = true;
         resultsContainer.innerHTML = `
             <div class="text-center py-8 text-secondary font-body-sm">
                 <span class="animate-spin material-symbols-outlined text-[18px]">sync</span>
@@ -134,9 +157,12 @@ export class ComparisonTab {
             console.error("Batch comparison failed:", err);
             resultsContainer.innerHTML = `
                 <div class="text-center py-8 text-error font-body-sm">
-                    ${err.message || "No overlapping proteins found between these runs."}
+                    ${escapeHtml(err.message || "No overlapping proteins found between these runs.")}
                 </div>
             `;
+        } finally {
+            this._isComparing = false;
+            if (btn) btn.disabled = false;
         }
     }
 
@@ -169,22 +195,25 @@ export class ComparisonTab {
 
         const heatmapDiv = resultsContainer.querySelector('#comparison-diff-heatmap');
         const diff = data.diff;
-        const trace = {
-            z: diff.data,
-            x: diff.columns,
-            y: diff.index,
-            type: 'heatmap',
-            colorscale: 'RdBu',
-            zmid: 0,
-        };
-        const layout = {
-            height: 280,
-            margin: { l: 60, r: 20, t: 10, b: 40 },
-            paper_bgcolor: 'rgba(0,0,0,0)',
-            plot_bgcolor: 'rgba(0,0,0,0)',
-            font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
-        };
-        Plotly.newPlot(heatmapDiv, [trace], layout, { responsive: true, displayModeBar: false });
+        if (typeof Plotly !== 'undefined') {
+            const trace = {
+                z: diff.data,
+                x: diff.columns,
+                y: diff.index,
+                type: 'heatmap',
+                colorscale: 'RdBu',
+                reversescale: true,
+                zmid: 0,
+            };
+            const layout = {
+                height: 280,
+                margin: { l: 60, r: 20, t: 10, b: 40 },
+                paper_bgcolor: 'rgba(0,0,0,0)',
+                plot_bgcolor: 'rgba(0,0,0,0)',
+                font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
+            };
+            Plotly.newPlot(heatmapDiv, [trace], layout, { responsive: true, displayModeBar: false });
+        }
 
         if (diff.data.every(row => row.every(v => v === 0))) {
             const notice = document.createElement('div');

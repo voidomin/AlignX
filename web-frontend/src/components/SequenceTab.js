@@ -34,6 +34,11 @@ export class SequenceTab {
     stats = { rmsd: null, aligned_length: null, seq_identity: null, seq_similarity: null };
     motifMatches = null;
     highlightChains = null;
+    _lastToolRunId = null;
+    _cachedClustalFasta = null;
+    _cachedConservation = null;
+    _cachedMotifQuery = '';
+    _cachedMotifHtml = '';
 
     constructor(props = {}) {
         this.onHighlightResidues = props.onHighlightResidues || (() => {});
@@ -43,7 +48,7 @@ export class SequenceTab {
 
     render() {
         const div = document.createElement('div');
-        div.className = "flex-grow flex flex-col gap-4 overflow-y-auto pr-1";
+        div.className = "editorial-section";
         div.id = "tab-sequence-container";
         
         div.innerHTML = `
@@ -78,7 +83,7 @@ export class SequenceTab {
 
                 <div class="flex flex-col gap-3">
                     <span class="eyebrow">Sequence alignment view</span>
-                    <div class="section-caption">
+                    <div class="font-body-sm text-body-sm text-secondary leading-relaxed">
                         Coloring shows identity across the structures loaded in this run, not true evolutionary conservation - see "True sequence-only MSA" below for a real homolog-based conservation profile.
                     </div>
                     <div id="sequence-alignment-grid-wrapper" class="overflow-x-auto rounded-md max-h-[350px]">
@@ -93,7 +98,7 @@ export class SequenceTab {
                     </div>
                 </div>
 
-                <div class="flex flex-col gap-4 border-t border-border pt-6">
+                <div id="sequence-export-section" class="flex flex-col gap-4 border-t border-border pt-6">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Export &amp; reports</span>
                         <button id="sequence-open-export-studio-btn" type="button" class="btn-secondary px-3 py-1.5 rounded-md font-label-sm text-label-sm inline-flex items-center gap-1.5">
@@ -103,7 +108,7 @@ export class SequenceTab {
                     </div>
 
                     <div id="sequence-quick-exports" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <a id="download-report-link" href="#" target="_blank" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
+                        <a id="download-report-link" href="#" target="_blank" rel="noopener noreferrer" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
                             <div class="flex items-center gap-2.5 min-w-0">
                                 <span class="material-symbols-outlined text-[18px] text-accent shrink-0">picture_as_pdf</span>
                                 <div class="flex flex-col min-w-0">
@@ -113,7 +118,7 @@ export class SequenceTab {
                             </div>
                             <span class="font-label-sm text-[11px] text-accent shrink-0">Download PDF</span>
                         </a>
-                        <a id="download-pdb-link" href="#" target="_blank" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
+                        <a id="download-pdb-link" href="#" target="_blank" rel="noopener noreferrer" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
                             <div class="flex items-center gap-2.5 min-w-0">
                                 <span class="material-symbols-outlined text-[18px] text-accent shrink-0">view_in_ar</span>
                                 <div class="flex flex-col min-w-0">
@@ -123,7 +128,7 @@ export class SequenceTab {
                             </div>
                             <span class="font-label-sm text-[11px] text-accent shrink-0">View PDB</span>
                         </a>
-                        <a id="download-notebook-link" href="#" target="_blank" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
+                        <a id="download-notebook-link" href="#" target="_blank" rel="noopener noreferrer" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
                             <div class="flex items-center gap-2.5 min-w-0">
                                 <span class="material-symbols-outlined text-[18px] text-accent shrink-0">menu_book</span>
                                 <div class="flex flex-col min-w-0">
@@ -133,7 +138,7 @@ export class SequenceTab {
                             </div>
                             <span class="font-label-sm text-[11px] text-accent shrink-0">View Notebook</span>
                         </a>
-                        <a id="download-zip-link" href="#" target="_blank" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
+                        <a id="download-zip-link" href="#" target="_blank" rel="noopener noreferrer" class="p-3 rounded-lg bg-surface-raised border border-border-subtle hover:border-accent transition-colors flex items-center justify-between gap-3 opacity-55 pointer-events-none">
                             <div class="flex items-center gap-2.5 min-w-0">
                                 <span class="material-symbols-outlined text-[18px] text-accent shrink-0">folder_zip</span>
                                 <div class="flex flex-col min-w-0">
@@ -154,35 +159,35 @@ export class SequenceTab {
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">alignment.fasta</span>
-                                    <a id="download-fasta-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">View FASTA</a>
+                                    <a id="download-fasta-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">View FASTA</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">lab_notebook.ipynb</span>
-                                    <a id="download-notebook-ipynb-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download Jupyter Notebook</a>
+                                    <a id="download-notebook-ipynb-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download Jupyter Notebook</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">rmsd_matrix.csv</span>
-                                    <a id="download-rmsd-csv-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download CSV</a>
+                                    <a id="download-rmsd-csv-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download CSV</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">rmsd_heatmap.png</span>
-                                    <a id="download-heatmap-png-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download PNG</a>
+                                    <a id="download-heatmap-png-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download PNG</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">tree.newick</span>
-                                    <a id="download-newick-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download Tree</a>
+                                    <a id="download-newick-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download Tree</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">session.pml</span>
-                                    <a id="download-pymol-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download PyMOL Script</a>
+                                    <a id="download-pymol-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download PyMOL Script</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">session.cxc</span>
-                                    <a id="download-chimerax-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download ChimeraX Script</a>
+                                    <a id="download-chimerax-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Download ChimeraX Script</a>
                                 </div>
                                 <div class="flex items-center justify-between py-1.5 border-b border-border-subtle">
                                     <span class="font-body-sm text-body-sm text-primary font-mono">citations.txt</span>
-                                    <a id="download-citations-link" href="#" target="_blank" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Export Citations</a>
+                                    <a id="download-citations-link" href="#" target="_blank" rel="noopener noreferrer" class="text-accent text-body-sm hover:underline opacity-55 pointer-events-none">Export Citations</a>
                                 </div>
                             </div>
                             <div id="report-section-checklist" class="flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
@@ -197,7 +202,7 @@ export class SequenceTab {
                     </details>
                 </div>
 
-                <div class="flex flex-col gap-3 border-t border-border pt-6">
+                <div id="sequence-tools-section" class="flex flex-col gap-3 border-t border-border pt-6">
                     <span class="font-label-sm text-[11px] font-mono uppercase tracking-wider text-muted">Optional Sequence Tools</span>
 
                     <details id="sequence-motif-disclosure" class="group rounded-lg bg-surface border border-border-subtle p-3.5">
@@ -209,11 +214,11 @@ export class SequenceTab {
                             <span class="font-mono text-[10px] text-muted">Find &amp; highlight patterns in 3D</span>
                         </summary>
                         <div class="flex flex-col gap-3 pt-3 pl-5">
-                            <div class="section-caption">
+                            <div class="font-body-sm text-body-sm text-secondary leading-relaxed">
                                 Search for a residue motif (e.g. <code>RYY</code>, <code>G.G</code>, <code>G-X-P</code> — <code>X</code>/<code>.</code>/<code>-</code> act as single-residue wildcards) and highlight every match in the 3D viewer.
                             </div>
-                            <div class="flex gap-2">
-                                <input id="motif-search-input" type="text" placeholder="e.g. RYY or G.G" aria-label="Residue motif to search for" class="flex-1 bg-surface-raised border border-border rounded-md px-3 py-2 font-body-sm font-mono text-primary uppercase" />
+                            <div class="flex flex-wrap gap-2">
+                                <input id="motif-search-input" type="text" placeholder="e.g. RYY or G.G" aria-label="Residue motif to search for" class="flex-1 min-w-[160px] bg-surface-raised border border-border rounded-md px-3 py-2 font-body-sm font-mono text-primary uppercase" />
                                 <button id="motif-search-btn" class="btn-primary py-2 px-4 rounded-md font-label-md text-label-md" disabled>Search</button>
                             </div>
                             <div id="motif-results-container"></div>
@@ -229,8 +234,8 @@ export class SequenceTab {
                             <span class="font-mono text-[10px] text-muted">Compare pure sequence vs. 3D alignment</span>
                         </summary>
                         <div class="flex flex-col gap-3 pt-3 pl-5">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="section-caption">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="font-body-sm text-body-sm text-secondary leading-relaxed flex-1">
                                     Independent of Mustang's structural alignment above - a real multiple sequence alignment computed purely from each structure's own sequence, via EBI's public Clustal Omega service. Can disagree with the structural alignment for divergent sequences with similar folds.
                                 </div>
                                 <button id="clustalo-run-btn" class="btn-secondary py-1.5 px-3 rounded-md font-label-md text-label-md shrink-0" disabled>Run true sequence alignment</button>
@@ -258,11 +263,11 @@ export class SequenceTab {
                         </summary>
                         <div class="flex flex-col gap-3 pt-3 pl-5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div class="section-caption flex-1">
+                                <div class="font-body-sm text-body-sm text-secondary leading-relaxed flex-1">
                                     Searches NCBI BLAST for real homologs of the selected structure's sequence, then scores real per-position conservation from their alignments (Shannon entropy) - genuinely different from the identity-based coloring above. Real BLAST searches commonly take several minutes.
                                 </div>
                                 <div class="flex items-center gap-2 shrink-0">
-                                    <select id="conservation-structure-select" aria-label="Structure to show conservation mapping for" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-mono max-w-[160px]"></select>
+                                    <select id="conservation-structure-select" aria-label="Structure to show conservation mapping for" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-mono max-w-[160px]" disabled></select>
                                     <button id="conservation-run-btn" class="btn-secondary py-1.5 px-3 rounded-md font-label-md text-label-md" disabled>Find real homologs</button>
                                 </div>
                             </div>
@@ -323,7 +328,9 @@ export class SequenceTab {
         `;
 
         try {
-            const data = await fetchSequence(this.currentRunId, query.trim());
+            const cleanQuery = query.trim();
+            const data = await fetchSequence(this.currentRunId, cleanQuery);
+            this._cachedMotifQuery = cleanQuery;
             this.motifMatches = data.motif_matches || {};
             this.highlightChains = data.highlight_chains || {};
             this.renderMotifResults();
@@ -405,20 +412,41 @@ export class SequenceTab {
     }
 
     updateResults(runId, stats) {
+        const isSameRun = runId != null && runId === this._lastToolRunId;
         this.currentRunId = runId;
         this.stats = stats || {};
-        this.motifMatches = null;
-        this.highlightChains = null;
+        if (!isSameRun) {
+            this.motifMatches = null;
+            this.highlightChains = null;
+            this._cachedClustalFasta = null;
+            this._cachedConservation = null;
+            this._cachedMotifQuery = '';
+            this._cachedMotifHtml = '';
+            this._lastToolRunId = runId || null;
+        }
         this.refreshStats();
         this.loadSequenceGrid();
         if (this.element) {
-            this.element.querySelector('#motif-search-input').value = "";
-            this.element.querySelector('#motif-results-container').innerHTML = "";
-            this.element.querySelector('#clustalo-result-wrapper').innerHTML = "";
-            this.element.querySelector('#conservation-result-wrapper').innerHTML = "";
-            this.element.querySelector('#conservation-structure-select').innerHTML = "";
-            this.element.querySelector('#conservation-logo-plotly').innerHTML = "";
-            this.element.querySelector('#conservation-logo-plotly').classList.add('hidden');
+            const motifInput = this.element.querySelector('#motif-search-input');
+            const motifBox = this.element.querySelector('#motif-results-container');
+            if (isSameRun) {
+                if (motifInput) motifInput.value = this._cachedMotifQuery;
+                if (this.motifMatches != null) this.renderMotifResults();
+                if (this._cachedClustalFasta) this.renderClustalOmegaResult(this._cachedClustalFasta);
+                if (this._cachedConservation) {
+                    const { header, profile, numHits } = this._cachedConservation;
+                    this.renderConservationResult(header, profile, numHits);
+                }
+            } else {
+                if (motifInput) motifInput.value = "";
+                if (motifBox) motifBox.innerHTML = "";
+                this.element.querySelector('#clustalo-result-wrapper').innerHTML = "";
+                this.element.querySelector('#conservation-result-wrapper').innerHTML = "";
+                this.element.querySelector('#conservation-structure-select').innerHTML = "";
+                this.element.querySelector('#conservation-structure-select').disabled = true;
+                this.element.querySelector('#conservation-logo-plotly').innerHTML = "";
+                this.element.querySelector('#conservation-logo-plotly').classList.add('hidden');
+            }
         }
     }
 
@@ -486,121 +514,97 @@ export class SequenceTab {
         banner.classList.add('flex');
     }
 
+    _renderEmptySequenceGrid(wrapper) {
+        if (!wrapper) return;
+        wrapper.innerHTML = `
+            <div class="flex flex-col items-center justify-center py-10 px-4 text-center bg-surface-raised/40 border border-border-subtle rounded-lg gap-3">
+                <span class="material-symbols-outlined text-[28px] text-accent">format_align_left</span>
+                <div class="flex flex-col gap-1 max-w-md">
+                    <span class="font-body-md text-body-md font-semibold text-primary">Awaiting Structural Alignment</span>
+                    <span class="font-body-sm text-body-sm text-secondary">Add 2 or more structures in the Workspace to generate aligned sequence positions, conservation scores, and export files.</span>
+                </div>
+                <button type="button" id="sequence-goto-workspace-btn" class="btn-primary py-1.5 px-4 rounded-md font-label-md text-label-md mt-1">Go to Workspace</button>
+            </div>
+        `;
+    }
+
     refreshStats() {
         if (!this.element) return;
 
         this._renderVerdictBanner();
-        
-        const rmsdText = this.stats.rmsd != null ? `${Number.parseFloat(this.stats.rmsd).toFixed(2)} Å` : '--';
-        const lengthText = this.stats.aligned_length != null ? this.stats.aligned_length : '--';
-        const identityText = this.stats.seq_identity != null ? `${Number.parseFloat(this.stats.seq_identity).toFixed(1)}%` : '--';
-        const similarityText = this.stats.seq_similarity != null ? `${Number.parseFloat(this.stats.seq_similarity).toFixed(1)}%` : '--';
+        const hasRun = Boolean(this.currentRunId);
+        this.element.querySelector('#alignment-stats-container')?.classList.toggle('hidden', !hasRun);
+        this.element.querySelector('#sequence-export-section')?.classList.toggle('hidden', !hasRun);
+        this.element.querySelector('#sequence-tools-section')?.classList.toggle('hidden', !hasRun);
 
-        this.element.querySelector('#stat-rmsd').innerText = rmsdText;
-        this.element.querySelector('#stat-length').innerText = lengthText;
-        this.element.querySelector('#stat-identity').innerText = identityText;
-        this.element.querySelector('#stat-similarity').innerText = similarityText;
+        const formatFloat = (val, digits, suffix) => {
+            if (!hasRun || val == null) return '--';
+            const num = Number.parseFloat(val);
+            return Number.isNaN(num) ? '--' : `${num.toFixed(digits)}${suffix}`;
+        };
 
-        const pdbLink = this.element.querySelector('#download-pdb-link');
-        const fastaLink = this.element.querySelector('#download-fasta-link');
-        const notebookLink = this.element.querySelector('#download-notebook-link');
-        const notebookIpynbLink = this.element.querySelector('#download-notebook-ipynb-link');
+        this.element.querySelector('#stat-rmsd').innerText = formatFloat(this.stats.rmsd, 2, ' Å');
+        this.element.querySelector('#stat-length').innerText = (hasRun && this.stats.aligned_length != null) ? this.stats.aligned_length : '--';
+        this.element.querySelector('#stat-identity').innerText = formatFloat(this.stats.seq_identity, 1, '%');
+        this.element.querySelector('#stat-similarity').innerText = formatFloat(this.stats.seq_similarity, 1, '%');
+
+        const linkPairs = [
+            ['#download-pdb-link', () => getAlignmentPdbUrl(this.currentRunId)],
+            ['#download-fasta-link', () => getAlignmentFastaUrl(this.currentRunId)],
+            ['#download-notebook-link', () => getLabNotebookUrl(this.currentRunId)],
+            ['#download-notebook-ipynb-link', () => getLabNotebookIpynbUrl(this.currentRunId)],
+            ['#download-citations-link', () => getCitationsUrl(this.currentRunId)],
+            ['#download-rmsd-csv-link', () => getRmsdCsvUrl(this.currentRunId)],
+            ['#download-heatmap-png-link', () => getHeatmapPngUrl(this.currentRunId)],
+            ['#download-newick-link', () => getNewickUrl(this.currentRunId)],
+            ['#download-pymol-link', () => getPymolScriptUrl(this.currentRunId)],
+            ['#download-chimerax-link', () => getChimeraxScriptUrl(this.currentRunId)],
+            ['#download-zip-link', () => getReportZipUrl(this.currentRunId)],
+        ];
+
+        this.element.querySelector('#motif-search-btn').disabled = !hasRun;
+        this.element.querySelector('#clustalo-run-btn').disabled = !hasRun;
+        this.element.querySelector('#conservation-run-btn').disabled = !hasRun;
+
         const reportLink = this.element.querySelector('#download-report-link');
-        const citationsLink = this.element.querySelector('#download-citations-link');
-        const rmsdCsvLink = this.element.querySelector('#download-rmsd-csv-link');
-        const heatmapPngLink = this.element.querySelector('#download-heatmap-png-link');
-        const newickLink = this.element.querySelector('#download-newick-link');
-        const pymolLink = this.element.querySelector('#download-pymol-link');
-        const chimeraxLink = this.element.querySelector('#download-chimerax-link');
-        const zipLink = this.element.querySelector('#download-zip-link');
-        const motifBtn = this.element.querySelector('#motif-search-btn');
-        motifBtn.disabled = !this.currentRunId;
-
-        const clustaloBtn = this.element.querySelector('#clustalo-run-btn');
-        clustaloBtn.disabled = !this.currentRunId;
-
-        const conservationBtn = this.element.querySelector('#conservation-run-btn');
-        conservationBtn.disabled = !this.currentRunId;
-
-        if (this.currentRunId) {
-            pdbLink.href = getAlignmentPdbUrl(this.currentRunId);
-            pdbLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            fastaLink.href = getAlignmentFastaUrl(this.currentRunId);
-            fastaLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            notebookLink.href = getLabNotebookUrl(this.currentRunId);
-            notebookLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            notebookIpynbLink.href = getLabNotebookIpynbUrl(this.currentRunId);
-            notebookIpynbLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            citationsLink.href = getCitationsUrl(this.currentRunId);
-            citationsLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            rmsdCsvLink.href = getRmsdCsvUrl(this.currentRunId);
-            rmsdCsvLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            heatmapPngLink.href = getHeatmapPngUrl(this.currentRunId);
-            heatmapPngLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            newickLink.href = getNewickUrl(this.currentRunId);
-            newickLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            pymolLink.href = getPymolScriptUrl(this.currentRunId);
-            pymolLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            chimeraxLink.href = getChimeraxScriptUrl(this.currentRunId);
-            chimeraxLink.classList.remove('opacity-55', 'pointer-events-none');
-
-            zipLink.href = getReportZipUrl(this.currentRunId);
-            zipLink.classList.remove('opacity-55', 'pointer-events-none');
-
+        if (hasRun) {
+            for (const [sel, buildHref] of linkPairs) {
+                const el = this.element.querySelector(sel);
+                if (!el) continue;
+                el.href = buildHref();
+                el.classList.remove('opacity-55', 'pointer-events-none');
+                el.removeAttribute('aria-disabled');
+                el.tabIndex = 0;
+            }
+            reportLink.removeAttribute('aria-disabled');
+            reportLink.tabIndex = 0;
             this.element.querySelectorAll('.report-section-checkbox').forEach(cb => { cb.checked = true; });
             this.updateReportLink();
         } else {
-            pdbLink.href = "#";
-            pdbLink.classList.add('opacity-55', 'pointer-events-none');
-
-            fastaLink.href = "#";
-            fastaLink.classList.add('opacity-55', 'pointer-events-none');
-
-            notebookLink.href = "#";
-            notebookLink.classList.add('opacity-55', 'pointer-events-none');
-
-            notebookIpynbLink.href = "#";
-            notebookIpynbLink.classList.add('opacity-55', 'pointer-events-none');
-
-            citationsLink.href = "#";
-            citationsLink.classList.add('opacity-55', 'pointer-events-none');
-
-            rmsdCsvLink.href = "#";
-            rmsdCsvLink.classList.add('opacity-55', 'pointer-events-none');
-
-            heatmapPngLink.href = "#";
-            heatmapPngLink.classList.add('opacity-55', 'pointer-events-none');
-
-            newickLink.href = "#";
-            newickLink.classList.add('opacity-55', 'pointer-events-none');
-
-            pymolLink.href = "#";
-            pymolLink.classList.add('opacity-55', 'pointer-events-none');
-
-            chimeraxLink.href = "#";
-            chimeraxLink.classList.add('opacity-55', 'pointer-events-none');
-
-            zipLink.href = "#";
-            zipLink.classList.add('opacity-55', 'pointer-events-none');
-
+            for (const [sel] of linkPairs) {
+                const el = this.element.querySelector(sel);
+                if (!el) continue;
+                el.href = "#";
+                el.classList.add('opacity-55', 'pointer-events-none');
+                el.setAttribute('aria-disabled', 'true');
+                el.tabIndex = -1;
+            }
             reportLink.href = "#";
             reportLink.classList.add('opacity-55', 'pointer-events-none');
+            reportLink.setAttribute('aria-disabled', 'true');
+            reportLink.tabIndex = -1;
         }
     }
 
     async loadSequenceGrid() {
-        if (!this.element || !this.currentRunId) return;
-
+        if (!this.element) return;
         const wrapper = this.element.querySelector('#sequence-alignment-grid-wrapper');
+        if (!this.currentRunId) {
+            this.sequences = null;
+            this._renderEmptySequenceGrid(wrapper);
+            return;
+        }
+
         wrapper.innerHTML = `
             <div class="text-center py-8 text-secondary font-body-sm">
                 <span class="animate-spin material-symbols-outlined text-[18px]">sync</span>
@@ -614,25 +618,39 @@ export class SequenceTab {
             this.sequences = sequences;
             this._populateConservationStructureSelect(Object.keys(sequences));
 
-            // Render colored scrollable grid
             let rowsHtml = "";
-
             const colors = {
-                identity: "#ff4757",       // Red for conserved
-                high_similarity: "#ffa502", // Amber
-                gap: "#2f3542",             // Muted dark for gaps
+                identity: "#ff4757",
+                high_similarity: "#ffa502",
+                gap: "#2f3542",
                 default: "transparent"
             };
 
-            // Sequence rows
+            const seqLength = Math.max(0, ...Object.values(sequences).map(s => s.length));
+            if (seqLength > 0) {
+                let rulerHtml = '';
+                for (let i = 0; i < seqLength; i++) {
+                    const colNum = i + 1;
+                    const tick = colNum === 1 || colNum % 10 === 0 ? String(colNum) : '';
+                    rulerHtml += `<th class="text-center font-mono text-[9px] text-muted select-none px-0 py-0.5" style="min-width: 22px;">${tick}</th>`;
+                }
+                rowsHtml += `
+                    <tr class="border-b border-border-subtle">
+                        <th class="sticky left-0 z-20 bg-surface text-muted pr-4 pl-2 font-mono text-[10px] border-r border-border text-left">Position</th>
+                        ${rulerHtml}
+                    </tr>
+                `;
+            }
+
             Object.keys(sequences).forEach(header => {
                 const seq = sequences[header];
                 let residuesHtml = "";
-                
+
                 for (let i = 0; i < seq.length; i++) {
                     const char = seq[i];
                     const score = conservation[i];
                     let bgColor = colors.default;
+                    let fgColor = '#fff';
 
                     if (char === '-') {
                         bgColor = colors.gap;
@@ -640,21 +658,21 @@ export class SequenceTab {
                         bgColor = colors.identity;
                     } else if (score > 0.7) {
                         bgColor = colors.high_similarity;
+                        fgColor = '#100E0B';
                     }
 
                     const resClass = (score > 0.5 || char === '-') ? "res-val" : "";
-                    residuesHtml += `<td data-col="${i}" class="${resClass} seq-res-cell text-center font-mono border border-border-subtle cursor-pointer hover:ring-1 hover:ring-accent transition-all relative" style="background-color: ${bgColor}; min-width: 22px; height: 24px; font-size: 12px; color: #fff;">${char}</td>`;
+                    residuesHtml += `<td data-col="${i}" tabindex="0" role="button" aria-label="Column ${i + 1}, residue ${escapeHtml(char)}" class="${resClass} seq-res-cell text-center font-mono border border-border-subtle cursor-pointer hover:ring-1 hover:ring-accent focus:outline-none focus:ring-2 focus:ring-accent transition-all relative" style="background-color: ${bgColor}; min-width: 22px; height: 24px; font-size: 12px; color: ${fgColor};">${escapeHtml(char)}</td>`;
                 }
 
                 rowsHtml += `
                     <tr class="border-b border-border-subtle">
-                        <td class="sticky left-0 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${header}</td>
+                        <td class="sticky left-0 z-20 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
                         ${residuesHtml}
                     </tr>
                 `;
             });
 
-            // Consensus row
             let consensusHtml = "";
             conservation.forEach((score, i) => {
                 let symbol = "&nbsp;";
@@ -667,7 +685,7 @@ export class SequenceTab {
 
             rowsHtml += `
                 <tr class="bg-surface">
-                    <td class="sticky left-0 bg-surface text-secondary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">Consensus</td>
+                    <td class="sticky left-0 z-20 bg-surface text-secondary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">Consensus</td>
                     ${consensusHtml}
                 </tr>
             `;
@@ -680,14 +698,22 @@ export class SequenceTab {
                 </table>
             `;
 
+            const activateCol = (cell) => {
+                const colIdx = parseInt(cell.dataset.col, 10);
+                if (Number.isNaN(colIdx)) return;
+                this.highlightColumn(colIdx);
+                const mapping = this.mapColumnToResidues(colIdx);
+                if (Object.keys(mapping).length > 0) {
+                    this.onHighlightResidues(mapping);
+                }
+            };
+
             wrapper.querySelectorAll('.seq-res-cell').forEach(cell => {
-                cell.addEventListener('click', () => {
-                    const colIdx = parseInt(cell.dataset.col, 10);
-                    if (Number.isNaN(colIdx)) return;
-                    this.highlightColumn(colIdx);
-                    const mapping = this.mapColumnToResidues(colIdx);
-                    if (Object.keys(mapping).length > 0) {
-                        this.onHighlightResidues(mapping);
+                cell.addEventListener('click', () => activateCol(cell));
+                cell.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        activateCol(cell);
                     }
                 });
             });
@@ -814,10 +840,11 @@ export class SequenceTab {
                 return;
             }
 
+            this._cachedClustalFasta = job.aligned_fasta;
             this.renderClustalOmegaResult(job.aligned_fasta);
         } catch (err) {
             console.error("Clustal Omega alignment failed:", err);
-            wrapper.innerHTML = `<div class="text-center py-8 text-error font-body-sm">Failed to run sequence-only alignment.</div>`;
+            wrapper.innerHTML = `<div class="text-center py-8 text-error font-body-sm">Failed to run sequence-only alignment: ${escapeHtml(err.message || 'unknown error')}</div>`;
         } finally {
             btn.disabled = !this.currentRunId;
         }
@@ -853,7 +880,7 @@ export class SequenceTab {
             }
             rowsHtml += `
                 <tr class="border-b border-border-subtle">
-                    <td class="sticky left-0 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
+                    <td class="sticky left-0 z-20 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
                     ${residuesHtml}
                 </tr>
             `;
@@ -878,6 +905,7 @@ export class SequenceTab {
             opt.textContent = header;
             select.appendChild(opt);
         });
+        select.disabled = headers.length === 0;
         if (headers.includes(previousValue)) {
             select.value = previousValue;
         }
@@ -933,10 +961,16 @@ export class SequenceTab {
                 return;
             }
 
+            this._cachedConservation = { header, profile: job.conservation_profile, numHits: job.num_hits };
             this.renderConservationResult(header, job.conservation_profile, job.num_hits);
         } catch (err) {
             console.error("Conservation search failed:", err);
-            wrapper.innerHTML = `<div class="text-center py-8 text-error font-body-sm">Failed to run conservation search.</div>`;
+            const logoBox = this.element?.querySelector('#conservation-logo-plotly');
+            if (logoBox) {
+                logoBox.innerHTML = '';
+                logoBox.classList.add('hidden');
+            }
+            wrapper.innerHTML = `<div class="text-center py-8 text-error font-body-sm">Failed to run conservation search: ${escapeHtml(err.message || 'unknown error')}</div>`;
         } finally {
             btn.disabled = !this.currentRunId;
         }
@@ -945,6 +979,11 @@ export class SequenceTab {
     renderConservationResult(header, profile, numHits) {
         const wrapper = this.element.querySelector('#conservation-result-wrapper');
         if (!profile || profile.length === 0) {
+            const logoBox = this.element?.querySelector('#conservation-logo-plotly');
+            if (logoBox) {
+                logoBox.innerHTML = '';
+                logoBox.classList.add('hidden');
+            }
             wrapper.innerHTML = `<div class="text-center py-8 text-error font-body-sm">No conservation profile returned.</div>`;
             return;
         }
@@ -961,11 +1000,11 @@ export class SequenceTab {
         });
 
         wrapper.innerHTML = `
-            <div class="font-body-sm text-[11px] text-secondary pb-2">${numHits} real homolog(s) found via NCBI BLAST</div>
+            <div class="font-body-sm text-[11px] text-secondary pb-2">${escapeHtml(numHits)} real homolog(s) found via NCBI BLAST</div>
             <table class="text-left border-collapse">
                 <tbody>
                     <tr class="border-b border-border-subtle">
-                        <td class="sticky left-0 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
+                        <td class="sticky left-0 z-20 bg-surface-raised text-primary pr-4 pl-2 font-bold font-mono border-r border-border whitespace-nowrap min-w-[120px] text-body-sm">${escapeHtml(header)}</td>
                         ${residuesHtml}
                     </tr>
                 </tbody>

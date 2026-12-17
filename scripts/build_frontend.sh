@@ -7,7 +7,7 @@ PORTFOLIO_DIR="$REPO_ROOT/web-frontend"
 STATIC_DIR="$REPO_ROOT/static"
 
 echo "Building Vite frontend in $PORTFOLIO_DIR..."
-(cd "$PORTFOLIO_DIR" && npm run build)
+(cd "$PORTFOLIO_DIR" && VITE_API_BASE="" npm run build)
 
 echo "Copying build output to $STATIC_DIR..."
 mkdir -p "$STATIC_DIR"

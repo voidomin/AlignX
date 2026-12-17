@@ -9,6 +9,47 @@ import {
     getStructureFileUrl,
 } from '../api';
 import { escapeHtml } from '../escapeHtml';
+import { showToast } from '../utils/toast';
+
+function wireModalDismissLifecycle(overlay) {
+    const previousFocus = document.activeElement;
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeModal();
+        }
+    };
+    const closeModal = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        overlay.remove();
+        previousFocus?.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
+    overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeModal();
+    });
+    overlay.querySelector('#close-export-modal-btn')?.focus();
+}
+
+function wireClipboardButton(btn, textToCopy, idleLabel) {
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+        try {
+            if (!navigator.clipboard?.writeText) {
+                throw new Error('Clipboard API unavailable');
+            }
+            await navigator.clipboard.writeText(textToCopy);
+            btn.textContent = 'Copied!';
+            setTimeout(() => {
+                if (btn.isConnected) btn.textContent = idleLabel;
+            }, 2000);
+        } catch {
+            showToast('Could not copy automatically — select the text and press Cmd/Ctrl+C.', 'warning');
+        }
+    });
+}
 
 function buildMethodsParagraph(selectedPDBs, isAligned) {
     const ids = selectedPDBs.length > 0 ? selectedPDBs.join(', ') : 'target structures';
@@ -87,14 +128,14 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
 
     if (!runId && selectedPDBs.length === 0) {
         overlay.innerHTML = `
-            <div class="relative w-full max-w-lg bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4">
+            <div role="dialog" aria-modal="true" aria-labelledby="export-empty-title" class="relative w-full max-w-lg bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4">
                 <div class="flex items-start justify-between">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-lg bg-surface-raised flex items-center justify-center text-secondary">
                             <span class="material-symbols-outlined text-[24px]">description</span>
                         </div>
                         <div>
-                            <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Export Studio</h3>
+                            <h3 id="export-empty-title" class="font-headline-sm text-headline-sm font-bold text-primary">Export Studio</h3>
                             <p class="font-body-sm text-body-sm text-secondary">No active alignment results to export.</p>
                         </div>
                     </div>
@@ -113,20 +154,14 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
             </div>
         `;
         document.body.appendChild(overlay);
-
-        const closeModal = () => overlay.remove();
-        overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
-        overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) closeModal();
-        });
+        wireModalDismissLifecycle(overlay);
         return overlay;
     }
 
     if (!runId && selectedPDBs.length > 0) {
         const methodsText = buildMethodsParagraph(selectedPDBs, false);
         overlay.innerHTML = `
-            <div class="relative w-full max-w-xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+            <div role="dialog" aria-modal="true" aria-labelledby="export-single-title" class="relative w-full max-w-xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
                 <div class="flex items-start justify-between">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-lg bg-accent-muted flex items-center justify-center text-accent">
@@ -134,7 +169,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
-                                <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Structure &amp; Figure Export Studio</h3>
+                                <h3 id="export-single-title" class="font-headline-sm text-headline-sm font-bold text-primary">Structure &amp; Figure Export Studio</h3>
                                 <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent uppercase font-semibold">Single / Pre-Align</span>
                             </div>
                             <p class="font-body-sm text-body-sm text-secondary">${escapeHtml(selectedPDBs.join(', '))}</p>
@@ -148,7 +183,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
                     <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Coordinate Files &amp; High-DPI Figure</span>
                     <div class="flex flex-wrap gap-2">
                         ${selectedPDBs.map(pid => `
-                            <a href="${getStructureFileUrl(pid, undefined, true)}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-2 rounded-md font-mono text-[12px] inline-flex items-center gap-1.5">
+                            <a href="${getStructureFileUrl(pid, undefined, true)}" download="${escapeHtml(pid)}.pdb" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3 py-2 rounded-md font-mono text-[12px] inline-flex items-center gap-1.5">
                                 <span class="material-symbols-outlined text-[16px] text-accent">download</span>
                                 <span>Download ${escapeHtml(pid)}</span>
                             </a>
@@ -175,26 +210,18 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
             </div>
         `;
         document.body.appendChild(overlay);
-        const closeModal = () => overlay.remove();
-        overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
-        overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
+        wireModalDismissLifecycle(overlay);
         overlay.querySelector('#export-single-hidpi-btn')?.addEventListener('click', () => {
             onCaptureHiDpiPng();
         });
-        overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
-            void navigator.clipboard?.writeText(methodsText);
-            e.currentTarget.textContent = 'Copied!';
-        });
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) closeModal();
-        });
+        wireClipboardButton(overlay.querySelector('#copy-methods-btn'), methodsText, 'Copy Text');
         return overlay;
     }
 
     const pdbListText = selectedPDBs.length > 0 ? selectedPDBs.join(', ') : 'Aligned Structures';
 
     overlay.innerHTML = `
-        <div class="relative w-full max-w-3xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+        <div role="dialog" aria-modal="true" aria-labelledby="export-run-title" class="relative w-full max-w-3xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
             <!-- Header -->
             <div class="flex items-start justify-between">
                 <div class="flex items-center gap-3">
@@ -203,7 +230,7 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
                     </div>
                     <div>
                         <div class="flex items-center gap-2">
-                            <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Custom Report &amp; Export Studio</h3>
+                            <h3 id="export-run-title" class="font-headline-sm text-headline-sm font-bold text-primary">Custom Report &amp; Export Studio</h3>
                             <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-success/20 text-success border border-success/30 uppercase font-semibold">Active Run</span>
                         </div>
                         <p class="font-body-sm text-body-sm text-secondary">
@@ -342,61 +369,75 @@ export function showExportModal({ runId, selectedPDBs = [], onCaptureHiDpiPng = 
     `;
 
     document.body.appendChild(overlay);
-
-    const closeModal = () => overlay.remove();
-    overlay.querySelector('#close-export-modal-btn')?.addEventListener('click', closeModal);
-    overlay.querySelector('#dismiss-export-modal-btn')?.addEventListener('click', closeModal);
-    overlay.querySelector('#copy-methods-btn')?.addEventListener('click', (e) => {
-        void navigator.clipboard?.writeText(buildMethodsParagraph(selectedPDBs, true));
-        e.currentTarget.textContent = 'Copied!';
-    });
-    overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) closeModal();
-    });
+    wireModalDismissLifecycle(overlay);
+    wireClipboardButton(
+        overlay.querySelector('#copy-methods-btn'),
+        buildMethodsParagraph(selectedPDBs, true),
+        'Copy Methods'
+    );
 
     const getSelectedSections = () => {
         const checkboxes = overlay.querySelectorAll('.export-section-checkbox:checked');
         return Array.from(checkboxes).map(cb => cb.dataset.section);
     };
 
+    const toggleAllBtn = overlay.querySelector('#toggle-all-sections-btn');
+    const htmlReportBtn = overlay.querySelector('#export-html-report-btn');
+
+    const syncSectionsUI = () => {
+        const checkboxes = Array.from(overlay.querySelectorAll('.export-section-checkbox'));
+        const checkedCount = checkboxes.filter(cb => cb.checked).length;
+        const allChecked = checkboxes.length > 0 && checkedCount === checkboxes.length;
+        if (toggleAllBtn) toggleAllBtn.textContent = allChecked ? 'Deselect All' : 'Select All';
+        if (htmlReportBtn) {
+            htmlReportBtn.disabled = checkedCount === 0;
+            htmlReportBtn.title = checkedCount === 0 ? 'Select at least one report section first' : '';
+        }
+        const selectedSet = new Set(checkboxes.filter(cb => cb.checked).map(cb => cb.dataset.section));
+        overlay.querySelectorAll('.preset-btn').forEach(b => {
+            const preset = PRESETS[b.dataset.preset];
+            const matches = Boolean(preset && preset.sections.length === selectedSet.size && preset.sections.every(s => selectedSet.has(s)));
+            b.classList.toggle('border-accent', matches);
+            b.classList.toggle('bg-accent/10', matches);
+        });
+    };
+
+    overlay.querySelectorAll('.export-section-checkbox').forEach(cb => {
+        cb.addEventListener('change', syncSectionsUI);
+    });
+
     // Preset button click handling
     overlay.querySelectorAll('.preset-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            const presetKey = btn.dataset.preset;
-            const preset = PRESETS[presetKey];
+            const preset = PRESETS[btn.dataset.preset];
             if (!preset) return;
-
             overlay.querySelectorAll('.export-section-checkbox').forEach(cb => {
                 cb.checked = preset.sections.includes(cb.dataset.section);
             });
-
-            overlay.querySelectorAll('.preset-btn').forEach(b => {
-                b.classList.remove('border-accent', 'bg-accent/10');
-            });
-            btn.classList.add('border-accent', 'bg-accent/10');
+            syncSectionsUI();
         });
     });
 
     // Select all toggle
-    const toggleAllBtn = overlay.querySelector('#toggle-all-sections-btn');
     if (toggleAllBtn) {
         toggleAllBtn.addEventListener('click', () => {
             const checkboxes = overlay.querySelectorAll('.export-section-checkbox');
             const allChecked = Array.from(checkboxes).every(cb => cb.checked);
             checkboxes.forEach(cb => { cb.checked = !allChecked; });
-            toggleAllBtn.textContent = allChecked ? 'Select All' : 'Deselect All';
+            syncSectionsUI();
         });
     }
 
     // HTML / PDF Report Launch
-    const htmlReportBtn = overlay.querySelector('#export-html-report-btn');
     if (htmlReportBtn) {
         htmlReportBtn.addEventListener('click', () => {
             const sections = getSelectedSections();
+            if (sections.length === 0) return;
             const url = getAlignmentReportUrl(runId, sections);
             window.open(url, '_blank');
         });
     }
 
+    syncSectionsUI();
     return overlay;
 }

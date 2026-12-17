@@ -102,6 +102,10 @@ export class AnalyticsTab {
     // structure" apart from "already loaded for a different one".
     annotationsLoadedForKey = null;
     annotationsLoading = false;
+    _annotationsToken = 0;
+    interproscanCache = {};
+    _mutationBusy = false;
+    _ddgBusy = false;
 
     constructor(props = {}) {
         this.onHighlightResidues = props.onHighlightResidues || (() => {});
@@ -120,8 +124,8 @@ export class AnalyticsTab {
                     <h2 class="section-title">Quality, fluctuation &amp; phylogeny</h2>
                 </div>
                 <div id="analytics-viewmode-toggle" class="flex items-center gap-1 bg-surface-raised border border-border p-1 rounded-md shrink-0">
-                    <button id="viewmode-btn-simple" data-mode="simple" class="px-3 py-1 rounded-md font-label-sm text-label-sm transition-colors ${this.viewMode === 'simple' ? 'bg-surface text-primary shadow-xs font-semibold' : 'text-secondary hover:text-primary'}" title="Simple Overview: Layman summaries, key takeaways & plain-English badges">Simple Overview</button>
-                    <button id="viewmode-btn-deep" data-mode="deep" class="px-3 py-1 rounded-md font-label-sm text-label-sm transition-colors ${this.viewMode === 'deep' ? 'bg-surface text-primary shadow-xs font-semibold' : 'text-secondary hover:text-primary'}" title="Deep Dive: Full distance matrices, B-factors, Ramachandran details & UPGMA trees">Deep Dive</button>
+                    <button id="viewmode-btn-simple" data-mode="simple" aria-pressed="${this.viewMode === 'simple'}" class="px-3 py-1 rounded-md font-label-sm text-label-sm transition-colors ${this.viewMode === 'simple' ? 'bg-surface text-primary shadow-xs font-semibold' : 'text-secondary hover:text-primary'}" title="Simple Overview: collapses optional Deep Dive panels so summaries and primary charts stay prominent">Simple Overview</button>
+                    <button id="viewmode-btn-deep" data-mode="deep" aria-pressed="${this.viewMode === 'deep'}" class="px-3 py-1 rounded-md font-label-sm text-label-sm transition-colors ${this.viewMode === 'deep' ? 'bg-surface text-primary shadow-xs font-semibold' : 'text-secondary hover:text-primary'}" title="Deep Dive: expands PAE, flexibility, contact map, difference-distance, and mutation analysis panels">Deep Dive</button>
                 </div>
             </header>` + `
             <div class="section-body flex flex-col gap-6">
@@ -385,9 +389,28 @@ export class AnalyticsTab {
         this.setupPaeControls();
         this.setupFlexibilityControls();
         this.setupDiffNarrativeControls();
+        this.setupDisclosureResizeListeners();
         this.syncDeepDiveSections();
         this.renderVisuals();
         return div;
+    }
+
+    setupDisclosureResizeListeners() {
+        if (!this.element) return;
+        const chartIdsByDetails = {
+            'analytics-pae-disclosure': 'pae-plotly',
+            'analytics-flexibility-disclosure': 'flexibility-plotly',
+            'analytics-contact-map-disclosure': 'contact-map-plotly',
+            'analytics-diff-distance-disclosure': 'diff-distance-plotly',
+        };
+        Object.entries(chartIdsByDetails).forEach(([detailsId, chartId]) => {
+            const details = this.element.querySelector(`#${detailsId}`);
+            details?.addEventListener('toggle', () => {
+                if (!details.open || typeof Plotly === 'undefined') return;
+                const chartDiv = this.element?.querySelector(`#${chartId}`);
+                if (chartDiv?.data) Plotly.Plots.resize(chartDiv);
+            });
+        });
     }
 
     syncDeepDiveSections() {
@@ -406,6 +429,7 @@ export class AnalyticsTab {
 
     _updateViewModeButtonUI(btn, isActive) {
         if (!btn) return;
+        btn.setAttribute('aria-pressed', String(isActive));
         btn.className = `px-3 py-1 rounded-md font-label-sm text-label-sm transition-colors ${
             isActive ? 'bg-surface text-primary shadow-xs font-semibold' : 'text-secondary hover:text-primary'
         }`;
@@ -416,20 +440,23 @@ export class AnalyticsTab {
         this._updateViewModeButtonUI(this.element?.querySelector('#viewmode-btn-simple'), mode === 'simple');
         this._updateViewModeButtonUI(this.element?.querySelector('#viewmode-btn-deep'), mode === 'deep');
         this.syncDeepDiveSections();
-        if (mode === 'simple' && this.activeSubTab === 'rmsd') {
-            this.switchSubTab('quality');
-        }
     }
 
     setupDiffNarrativeControls() {
         this.element.querySelector('#diff-narrative-load-btn').addEventListener('click', () => this.describeStructureDiff());
         ['#diff-narrative-pdb-a-select', '#diff-narrative-pdb-b-select'].forEach(sel => {
             this.element.querySelector(sel).addEventListener('change', () => {
-                const a = this.element.querySelector('#diff-narrative-pdb-a-select').value;
-                const b = this.element.querySelector('#diff-narrative-pdb-b-select').value;
-                this.element.querySelector('#diff-narrative-load-btn').disabled = !a || !b;
+                this.updateDiffNarrativeButtonState();
             });
         });
+    }
+
+    updateDiffNarrativeButtonState() {
+        if (!this.element) return;
+        const a = this.element.querySelector('#diff-narrative-pdb-a-select')?.value;
+        const b = this.element.querySelector('#diff-narrative-pdb-b-select')?.value;
+        const btn = this.element.querySelector('#diff-narrative-load-btn');
+        if (btn) btn.disabled = !this.currentRunId || !a || !b || a === b;
     }
 
     setupContactMapControls() {
@@ -525,25 +552,43 @@ export class AnalyticsTab {
     // two more positional params) - both consolidations exist purely to
     // keep this under SonarCloud's max-7-parameter threshold (S107), not
     // for any behavioral reason.
-    _structuresKey() {
-        return this.structures.map(s => s.pdbId).join('|');
+    _structuresKey(structures = this.structures) {
+        return (structures || []).map(s => `${s.pdbId}:${s.chain || ''}`).join('|');
     }
 
-    // structuralStats bundles ramachandran + secondaryStructure (both
-    // per-run structural-QC summaries) into one object instead of adding a
-    // new positional parameter, same rationale as the `structures` param -
-    // keeps this under SonarCloud's max-parameter threshold.
+    _resetDeepDivePanels() {
+        if (!this.element) return;
+        const resetMsg = (sel, text) => {
+            const el = this.element.querySelector(sel);
+            if (!el) return;
+            el.className = 'w-full min-h-[36px]';
+            el.innerHTML = `<div class="flex items-center justify-center py-2 text-secondary font-body-sm">${escapeHtml(text)}</div>`;
+        };
+        resetMsg('#pae-plotly', 'Select an AlphaFold structure and load to view its per-residue-pair confidence.');
+        resetMsg('#flexibility-plotly', 'Select a structure and load to view its predicted per-residue flexibility.');
+        resetMsg('#contact-map-plotly', 'Select a structure and load to view its contact map.');
+        resetMsg('#diff-distance-plotly', 'Select two structures and load to view their difference-distance matrix.');
+        const narrativeEl = this.element.querySelector('#diff-narrative-text');
+        if (narrativeEl) {
+            narrativeEl.textContent = 'Select two structures above to get a plain-English summary of how they differ.';
+        }
+        const mutImpact = this.element.querySelector('#mutation-impact-result');
+        if (mutImpact) mutImpact.innerHTML = '';
+        const mutDdg = this.element.querySelector('#mutation-ddg-result');
+        if (mutDdg) mutDdg.innerHTML = '';
+    }
+
     updateResults(runId, figures, structuralStats, rmsfValues, insights, qualityMetrics, structures) {
         const newStructures = structures || [];
-        const newKey = newStructures.map(s => s.pdbId).join('|');
-        if (newKey !== this._structuresKey()) {
-            // A different structure set (a different run, a reset, or a
-            // different single un-aligned structure) - any cached
-            // annotations belong to a set that's no longer showing, so
-            // they'd be wrong to reuse; the next Annotations-tab visit
-            // re-fetches for real.
+        const newKey = this._structuresKey(newStructures);
+        const structuresChanged = newKey !== this._structuresKey();
+        const runChanged = (runId || null) !== (this.currentRunId || null);
+        if (structuresChanged) {
             this.annotationsCache = {};
             this.annotationsLoadedForKey = null;
+            this.interproscanCache = {};
+            this.annotationsLoading = false;
+            this._annotationsToken += 1;
         }
         this.currentRunId = runId;
         this.heatmapFig = figures?.heatmap ?? null;
@@ -555,36 +600,45 @@ export class AnalyticsTab {
         this.insights = insights || [];
         this.qualityMetrics = qualityMetrics || null;
         this.structures = newStructures;
+        if (structuresChanged || runChanged) {
+            this._resetDeepDivePanels();
+        }
         this.renderVisuals();
     }
 
     async loadAllAnnotations() {
         if (!this.element || this.structures.length === 0) return;
+        const keyAtStart = this._structuresKey();
+        if (this.annotationsLoading && this.annotationsLoadedForKey === keyAtStart) return;
+
+        const token = ++this._annotationsToken;
         this.annotationsLoading = true;
         this.renderAnnotationsPanel();
 
-        const keyAtStart = this._structuresKey();
-        const results = await Promise.all(
-            this.structures.map(async ({ pdbId, chain }) => {
-                try {
-                    const data = await fetchAnnotations(pdbId, chain);
-                    return [pdbId, data.annotation];
-                } catch (err) {
-                    console.error(`Failed to load annotation for ${pdbId}:`, err);
-                    return [pdbId, null];
-                }
-            })
-        );
+        try {
+            const results = await Promise.all(
+                this.structures.map(async ({ pdbId, chain }) => {
+                    try {
+                        const data = await fetchAnnotations(pdbId, chain);
+                        return [pdbId, data.annotation];
+                    } catch (err) {
+                        console.error(`Failed to load annotation for ${pdbId}:`, err);
+                        return [pdbId, null];
+                    }
+                })
+            );
 
-        // The structure set may have changed while these were in flight -
-        // don't clobber newer state with a stale response.
-        if (keyAtStart !== this._structuresKey()) return;
+            if (token !== this._annotationsToken || keyAtStart !== this._structuresKey()) return;
 
-        this.annotationsCache = Object.fromEntries(results);
-        this.annotationsLoadedForKey = keyAtStart;
-        this.annotationsLoading = false;
-        this.populateAnnotationsPicker();
-        this.renderAnnotationsPanel();
+            this.annotationsCache = Object.fromEntries(results);
+            this.annotationsLoadedForKey = keyAtStart;
+            this.populateAnnotationsPicker();
+        } finally {
+            if (token === this._annotationsToken) {
+                this.annotationsLoading = false;
+                this.renderAnnotationsPanel();
+            }
+        }
     }
 
     populateAnnotationsPicker() {
@@ -640,15 +694,17 @@ export class AnalyticsTab {
         if (!annotation) {
             content.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">Switch to this tab to load functional annotation.</div>`;
         } else if (!annotation.accession) {
+            const safePdb = escapeHtml(selectedPdbId);
+            const cachedIp = this.interproscanCache[selectedPdbId];
             content.innerHTML = `
-                <div class="font-body-sm text-secondary py-4">No UniProt accession could be resolved for ${selectedPdbId} - no functional annotation available that way.</div>
+                <div class="font-body-sm text-secondary py-4">No UniProt accession could be resolved for ${safePdb} - no functional annotation available that way.</div>
                 <div class="flex flex-col gap-2 border-t border-border-subtle pt-4">
                     <span class="font-body-sm text-body-sm text-secondary">Annotate directly from this structure's own sequence instead (InterProScan5) - the one path that works without a UniProt accession.</span>
                     <div class="flex items-center gap-3">
                         <button id="interproscan-annotate-btn" class="btn-secondary px-4 py-1.5 rounded-md font-label-md text-label-md">Annotate from sequence</button>
-                        <span id="interproscan-feedback" class="font-body-sm text-[11px] text-secondary"></span>
+                        <span id="interproscan-feedback" class="font-body-sm text-[11px] text-secondary">${cachedIp ? escapeHtml(cachedIp.feedbackText) : ''}</span>
                     </div>
-                    <div id="interproscan-result" class="flex flex-col gap-3"></div>
+                    <div id="interproscan-result" class="flex flex-col gap-3">${cachedIp ? `${renderDomainList(cachedIp.domains)}${renderGoTermList(cachedIp.goTerms)}` : ''}</div>
                 </div>
             `;
             const annotateBtn = content.querySelector('#interproscan-annotate-btn');
@@ -656,7 +712,7 @@ export class AnalyticsTab {
                 annotateBtn.addEventListener('click', () => { void this.loadInterproscanAnnotation(selectedPdbId); });
             }
         } else if (!annotation.domains?.length && !annotation.go_terms?.length && !annotation.reactome_pathways?.length && !annotation.kegg_pathways?.length && !annotation.uniprot_features?.length && !annotation.catalytic_sites?.length && !annotation.function_summary && !annotation.tissue_expression && !annotation.orthologs && !annotation.disprot_regions?.length && !annotation.intact_partners?.length && !annotation.rhea_reactions?.length && !annotation.tractability) {
-            content.innerHTML = `<div class="font-body-sm text-secondary py-4">Resolved to UniProt ${annotation.accession}, but no curated domains, GO terms, pathways, or sequence features were found.</div>`;
+            content.innerHTML = `<div class="font-body-sm text-secondary py-4">Resolved to UniProt ${escapeHtml(annotation.accession)}, but no curated domains, GO terms, pathways, or sequence features were found.</div>`;
         } else {
             // Split the single fetch_uniprot_features() result into a
             // distinct "PTM sites" list (chemical modifications after
@@ -685,7 +741,7 @@ export class AnalyticsTab {
             const rheaHtml = wrapAnnotationBlock('Catalyzed reactions (Rhea)', this.renderRheaReactions(annotation.rhea_reactions), false);
 
             content.innerHTML = `
-                <div class="font-body-sm text-secondary pb-1">Resolved to UniProt <span class="font-mono text-primary">${annotation.accession}</span></div>
+                <div class="font-body-sm text-secondary pb-1">Resolved to UniProt <span class="font-mono text-primary">${escapeHtml(annotation.accession)}</span></div>
                 ${functionSummaryHtml}
                 ${domainsHtml}
                 ${goTermsHtml}
@@ -735,31 +791,49 @@ export class AnalyticsTab {
     // to UniProt/ClinVar - independent of the cached annotation list above
     // (a fresh network call per click, not something to prefetch for every
     // structure the way the domain/GO/pathway lists are).
-    async loadMutationImpact() {
-        const resultDiv = this.element.querySelector('#mutation-impact-result');
+    _validateMutationInputs(resultDiv) {
         const select = this.element.querySelector('#annotations-structure-select');
-        const pdbId = select.value || this.structures[0]?.pdbId;
+        const pdbId = select?.value || this.structures[0]?.pdbId;
         const structure = this.structures.find(s => s.pdbId === pdbId);
         const chain = structure?.chain;
-        const resi = Number.parseInt(this.element.querySelector('#mutation-resi-input').value, 10);
-        const mutant = this.element.querySelector('#mutation-mutant-input').value.trim();
+        const rawResi = this.element.querySelector('#mutation-resi-input')?.value?.trim() || '';
+        const resi = Number.parseInt(rawResi, 10);
+        const mutant = (this.element.querySelector('#mutation-mutant-input')?.value || '').trim().toUpperCase();
 
         if (!pdbId || !chain) {
             resultDiv.textContent = 'Select a structure with a resolved chain first.';
-            return;
+            return null;
         }
-        if (!Number.isInteger(resi) || !mutant) {
-            resultDiv.textContent = 'Enter a residue number and a mutant residue.';
-            return;
+        if (!/^\d+$/.test(rawResi) || !Number.isInteger(resi) || resi < 1) {
+            resultDiv.textContent = 'Enter a positive integer residue number (1 or greater).';
+            return null;
         }
+        if (!/^[ACDEFGHIKLMNPQRSTVWY]$/.test(mutant)) {
+            resultDiv.textContent = 'Enter a single standard 1-letter mutant amino acid (e.g. V, K, D).';
+            return null;
+        }
+        return { pdbId, chain, resi, mutant };
+    }
 
+    async loadMutationImpact() {
+        if (this._mutationBusy) return;
+        const resultDiv = this.element.querySelector('#mutation-impact-result');
+        const mapBtn = this.element.querySelector('#mutation-map-btn');
+        const inputs = this._validateMutationInputs(resultDiv);
+        if (!inputs) return;
+
+        this._mutationBusy = true;
+        if (mapBtn) mapBtn.disabled = true;
         resultDiv.textContent = 'Mapping mutation…';
         try {
-            const data = await fetchMutationImpact(pdbId, chain, resi, mutant);
+            const data = await fetchMutationImpact(inputs.pdbId, inputs.chain, inputs.resi, inputs.mutant);
             this.renderMutationImpact(data);
         } catch (err) {
             console.error("Failed to map mutation:", err);
-            resultDiv.textContent = 'Failed to map this mutation.';
+            resultDiv.textContent = err?.message || 'Failed to map this mutation.';
+        } finally {
+            this._mutationBusy = false;
+            if (mapBtn) mapBtn.disabled = false;
         }
     }
 
@@ -840,38 +914,24 @@ export class AnalyticsTab {
             btn.type = 'button';
             btn.className = "font-label-sm text-label-sm text-accent hover:underline text-left";
             btn.textContent = 'Highlight in 3D';
+            btn.setAttribute('aria-label', `Highlight mutated position ${data.uniprot_position ?? ''} in 3D viewer`.trim());
             btn.addEventListener('click', () => this.onHighlightResidues(data.highlight_chains));
             resultDiv.appendChild(btn);
         }
     }
 
-    // Separate from loadMutationImpact() above - DDMut's own submit-then-
-    // poll workflow against an external server is itself slow (a real job,
-    // not an instant lookup), so this goes through the same job-submit +
-    // pollJobUntilDone pattern already used for Clustal Omega/BLAST rather
-    // than a synchronous fetch. Resolves pdbId/chain/resi/mutant the same
-    // way loadMutationImpact() does, for the same selected structure.
     async loadDdgStability() {
+        if (this._ddgBusy) return;
         const resultDiv = this.element.querySelector('#mutation-ddg-result');
-        const select = this.element.querySelector('#annotations-structure-select');
-        const pdbId = select.value || this.structures[0]?.pdbId;
-        const structure = this.structures.find(s => s.pdbId === pdbId);
-        const chain = structure?.chain;
-        const resi = Number.parseInt(this.element.querySelector('#mutation-resi-input').value, 10);
-        const mutant = this.element.querySelector('#mutation-mutant-input').value.trim();
+        const ddgBtn = this.element.querySelector('#mutation-ddg-btn');
+        const inputs = this._validateMutationInputs(resultDiv);
+        if (!inputs) return;
 
-        if (!pdbId || !chain) {
-            resultDiv.textContent = 'Select a structure with a resolved chain first.';
-            return;
-        }
-        if (!Number.isInteger(resi) || !mutant) {
-            resultDiv.textContent = 'Enter a residue number and a mutant residue.';
-            return;
-        }
-
+        this._ddgBusy = true;
+        if (ddgBtn) ddgBtn.disabled = true;
         resultDiv.textContent = 'Predicting stability impact (this can take a minute)…';
         try {
-            const submitted = await submitDdgStabilityJob(pdbId, chain, resi, mutant);
+            const submitted = await submitDdgStabilityJob(inputs.pdbId, inputs.chain, inputs.resi, inputs.mutant);
             const job = await pollJobUntilDone(submitted.job_id, { intervalMs: 10000 });
             if (job.status === 'failed') {
                 resultDiv.textContent = job.error || 'Failed to predict stability impact.';
@@ -880,7 +940,10 @@ export class AnalyticsTab {
             this.renderDdgStability(job.prediction);
         } catch (err) {
             console.error("Failed to predict stability impact:", err);
-            resultDiv.textContent = 'Failed to predict stability impact.';
+            resultDiv.textContent = err?.message || 'Failed to predict stability impact.';
+        } finally {
+            this._ddgBusy = false;
+            if (ddgBtn) ddgBtn.disabled = false;
         }
     }
 
@@ -919,9 +982,13 @@ export class AnalyticsTab {
             }
             const domains = job.domains || [];
             const goTerms = job.go_terms || [];
-            feedback.textContent = domains.length > 0 || goTerms.length > 0
+            const feedbackText = domains.length > 0 || goTerms.length > 0
                 ? `Found ${domains.length} domain(s), ${goTerms.length} GO term(s).`
                 : 'No domains or GO terms found for this sequence.';
+            if (this.structures.some(s => s.pdbId === pdbId)) {
+                this.interproscanCache[pdbId] = { feedbackText, domains, goTerms };
+            }
+            feedback.textContent = feedbackText;
             resultDiv.innerHTML = `${renderDomainList(domains)}${renderGoTermList(goTerms)}`;
         } catch (err) {
             console.error("InterProScan5 annotation failed:", err);
@@ -1063,13 +1130,31 @@ export class AnalyticsTab {
             return;
         }
 
-        const domainNameSets = annotated.map(a => new Set((a.domains || []).map(d => d.name)));
-        const sharedDomainNames = [...domainNameSets[0]].filter(name => domainNameSets.every(s => s.has(name)));
+        const domainKeySets = annotated.map(a => new Set((a.domains || []).map(d => d.id || d.name).filter(Boolean)));
+        const sharedDomains = [];
+        const seenDomainKeys = new Set();
+        for (const d of (annotated[0].domains || [])) {
+            const k = d.id || d.name;
+            if (!k || seenDomainKeys.has(k)) continue;
+            if (domainKeySets.every(s => s.has(k))) {
+                seenDomainKeys.add(k);
+                sharedDomains.push({ id: d.id, name: d.name, type: d.type });
+            }
+        }
 
-        const goNameSets = annotated.map(a => new Set((a.go_terms || []).map(g => g.name || g.id)));
-        const sharedGoNames = [...goNameSets[0]].filter(name => goNameSets.every(s => s.has(name)));
+        const goKeySets = annotated.map(a => new Set((a.go_terms || []).map(g => g.id || g.name).filter(Boolean)));
+        const sharedGoTerms = [];
+        const seenGoKeys = new Set();
+        for (const g of (annotated[0].go_terms || [])) {
+            const k = g.id || g.name;
+            if (!k || seenGoKeys.has(k)) continue;
+            if (goKeySets.every(s => s.has(k))) {
+                seenGoKeys.add(k);
+                sharedGoTerms.push({ id: g.id, name: g.name, aspect: g.aspect });
+            }
+        }
 
-        if (sharedDomainNames.length === 0 && sharedGoNames.length === 0) {
+        if (sharedDomains.length === 0 && sharedGoTerms.length === 0) {
             sharedSection.classList.add('hidden');
             sharedSection.classList.remove('flex');
             sharedContent.innerHTML = '';
@@ -1079,8 +1164,8 @@ export class AnalyticsTab {
         sharedSection.classList.remove('hidden');
         sharedSection.classList.add('flex');
         sharedContent.innerHTML = `
-            ${renderDomainList(sharedDomainNames.map(name => ({ name, type: 'domain' })))}
-            ${renderGoTermList(sharedGoNames.map(name => ({ name })))}
+            ${renderDomainList(sharedDomains)}
+            ${renderGoTermList(sharedGoTerms)}
         `;
     }
 
@@ -1205,7 +1290,11 @@ export class AnalyticsTab {
         // network fetch only happens on first visit to this sub-tab, see
         // switchSubTab()).
         this.populateAnnotationsPicker();
-        this.renderAnnotationsPanel();
+        if (this.activeSubTab === 'annotations' && this.structures.length > 0 && this.annotationsLoadedForKey !== this._structuresKey()) {
+            void this.loadAllAnnotations();
+        } else {
+            this.renderAnnotationsPanel();
+        }
     }
 
     renderRamachandranSection() {
@@ -1325,16 +1414,19 @@ export class AnalyticsTab {
         });
     }
 
+    _plotSafe(div, traces, layout) {
+        if (!div || typeof Plotly === 'undefined') return false;
+        Plotly.newPlot(div, traces, layout, { responsive: true, displayModeBar: false });
+        return true;
+    }
+
     renderRmsfChart() {
         const rmsfDiv = this.element.querySelector('#rmsf-plotly-chart');
         if (!this.rmsfValues?.length) {
-            if (this.currentRunId) {
-                rmsfDiv.innerHTML = `
-                    <div class="flex items-center justify-center h-full text-secondary font-body-sm">
-                        No residue fluctuation data available.
-                    </div>
-                `;
-            }
+            const msg = this.currentRunId
+                ? 'No residue fluctuation data available.'
+                : 'Run alignment to display interactive RMSF chart.';
+            rmsfDiv.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">${msg}</div>`;
             return;
         }
 
@@ -1377,19 +1469,16 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
         };
 
-        Plotly.newPlot(rmsfDiv, [trace], layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(rmsfDiv, [trace], layout);
     }
 
     renderRmsdHeatmap() {
         const heatmapDiv = this.element.querySelector('#rmsd-plotly-heatmap');
         if (!this.heatmapFig?.data) {
-            if (this.currentRunId) {
-                heatmapDiv.innerHTML = `
-                    <div class="flex items-center justify-center h-full text-secondary font-body-sm">
-                        No pairwise heatmap figure available.
-                    </div>
-                `;
-            }
+            const msg = this.currentRunId
+                ? 'No pairwise heatmap figure available.'
+                : 'Run alignment to display interactive heatmap.';
+            heatmapDiv.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">${msg}</div>`;
             return;
         }
 
@@ -1403,7 +1492,7 @@ export class AnalyticsTab {
             plot_bgcolor: 'rgba(0,0,0,0)',
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
         };
-        Plotly.newPlot(heatmapDiv, this.heatmapFig.data, layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(heatmapDiv, this.heatmapFig.data, layout);
     }
 
     // Contact map / difference-distance controls are only meaningful once
@@ -1418,13 +1507,13 @@ export class AnalyticsTab {
     // list is genuinely empty - otherwise behaves exactly like the old
     // per-caller duplicated version (auto-defaults to the first real
     // option via normal <select> behavior).
-    _populateStructureOptions(select, structures) {
+    _populateStructureOptions(select, structures, emptyLabel = "Select a structure") {
         const previousValue = select.value;
         select.innerHTML = "";
         if (structures.length === 0) {
             const placeholder = document.createElement('option');
             placeholder.value = "";
-            placeholder.textContent = "Select a structure";
+            placeholder.textContent = emptyLabel;
             select.appendChild(placeholder);
         }
         structures.forEach(({ pdbId }) => {
@@ -1456,24 +1545,21 @@ export class AnalyticsTab {
     // are still on the "Select a structure" placeholder, rather than
     // letting a click silently no-op against an empty pdbId.
     updateContactMapButtonStates() {
+        const hasRun = Boolean(this.currentRunId);
         const contactSelect = this.element.querySelector('#contact-map-pdb-select');
         const contactBtn = this.element.querySelector('#contact-map-load-btn');
-        if (contactBtn) contactBtn.disabled = !contactSelect.value;
+        if (contactBtn) contactBtn.disabled = !hasRun || !contactSelect.value;
 
         const diffA = this.element.querySelector('#diff-distance-pdb-a-select').value;
         const diffB = this.element.querySelector('#diff-distance-pdb-b-select').value;
         const diffBtn = this.element.querySelector('#diff-distance-load-btn');
-        if (diffBtn) diffBtn.disabled = !diffA || !diffB;
+        if (diffBtn) diffBtn.disabled = !hasRun || !diffA || !diffB || diffA === diffB;
     }
 
-    // PAE only exists for AlphaFold-sourced structures (see
-    // AnnotationAggregator.fetch_predicted_aligned_error) - the workspace
-    // ID format ("AF-{UniProt}-F{fragment}") is enough to tell without
-    // needing each structure's source database passed down separately.
     populatePaeSelector() {
         const select = this.element.querySelector('#pae-pdb-select');
         const afStructures = this.structures.filter(({ pdbId }) => pdbId.toUpperCase().startsWith('AF-'));
-        this._populateStructureOptions(select, afStructures);
+        this._populateStructureOptions(select, afStructures, 'No AlphaFold structures loaded');
         const btn = this.element.querySelector('#pae-load-btn');
         if (btn) btn.disabled = !select.value;
     }
@@ -1496,15 +1582,17 @@ export class AnalyticsTab {
     renderPaeHeatmap(data) {
         const div = this.element.querySelector('#pae-plotly');
         if (!div) return;
+        if (!Array.isArray(data?.pae) || data.pae.length === 0) {
+            div.className = "w-full min-h-[36px]";
+            div.innerHTML = `<div class="flex items-center justify-center py-2 text-secondary font-body-sm">No PAE matrix data returned for this structure.</div>`;
+            return;
+        }
 
         div.className = "w-full h-[240px]";
         div.innerHTML = "";
         const trace = {
             z: data.pae,
             type: 'heatmap',
-            // PAE is an error metric in Angstroms - low (blue) is
-            // confident, high (red) is not, the reverse sense of a
-            // similarity/contact heatmap's colorscale.
             colorscale: [[0, '#3E5C9A'], [0.5, '#C9A063'], [1, '#B23A3A']],
             showscale: true,
         };
@@ -1516,7 +1604,7 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        Plotly.newPlot(div, [trace], layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(div, [trace], layout);
     }
 
     // Unlike PAE (AlphaFold-only), GNM flexibility works for any structure
@@ -1541,13 +1629,18 @@ export class AnalyticsTab {
             this.renderFlexibilityChart(data.flexibility);
         } catch (err) {
             console.error("Failed to load flexibility prediction:", err);
-            div.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">${err.message || 'No flexibility prediction available for this structure.'}</div>`;
+            div.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">${escapeHtml(err.message || 'No flexibility prediction available for this structure.')}</div>`;
         }
     }
 
     renderFlexibilityChart(flexibility) {
         const div = this.element.querySelector('#flexibility-plotly');
         if (!div) return;
+        if (!Array.isArray(flexibility?.residue_numbers) || flexibility.residue_numbers.length === 0) {
+            div.className = "w-full min-h-[36px]";
+            div.innerHTML = `<div class="flex items-center justify-center py-2 text-secondary font-body-sm">No flexibility values available for this structure.</div>`;
+            return;
+        }
 
         div.className = "w-full h-[240px]";
         div.innerHTML = "";
@@ -1576,7 +1669,7 @@ export class AnalyticsTab {
         }
         const layout = {
             height: 240,
-            margin: { l: 40, r: flexibility.b_factor ? 40 : 10, t: 10, b: 30 },
+            margin: { l: 40, r: flexibility.b_factor ? 40 : 10, t: 10, b: flexibility.b_factor ? 55 : 35 },
             paper_bgcolor: 'rgba(0,0,0,0)',
             plot_bgcolor: 'rgba(0,0,0,0)',
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
@@ -1584,15 +1677,11 @@ export class AnalyticsTab {
             yaxis: { title: 'Predicted flexibility (0-1)' },
             yaxis2: flexibility.b_factor ? { title: 'B-factor', overlaying: 'y', side: 'right' } : undefined,
             showlegend: !!flexibility.b_factor,
-            legend: { orientation: 'h', y: -0.3 },
+            legend: { orientation: 'h', y: -0.22 },
         };
-        Plotly.newPlot(div, traces, layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(div, traces, layout);
     }
 
-    // Same picker-population pattern as populateContactMapSelectors, for
-    // the "describe the difference between two structures" narrative
-    // below - reuses data already loaded into this tab (heatmapFig,
-    // tmScoreMatrix), no new fetch needed.
     populateDiffNarrativeSelectors() {
         const selects = [
             this.element.querySelector('#diff-narrative-pdb-a-select'),
@@ -1602,8 +1691,7 @@ export class AnalyticsTab {
         if (this.structures.length > 1 && selects[0].value === selects[1].value) {
             selects[1].value = this.structures[1].pdbId;
         }
-        const btn = this.element.querySelector('#diff-narrative-load-btn');
-        if (btn) btn.disabled = !selects[0].value || !selects[1].value;
+        this.updateDiffNarrativeButtonState();
     }
 
     // Looks up the real RMSD value for a structure pair out of the same
@@ -1697,9 +1785,14 @@ export class AnalyticsTab {
         if (data.capped) {
             div.innerHTML = `
                 <div class="flex items-center justify-center h-full text-secondary font-body-sm text-center px-4">
-                    ${data.residue_count} residues exceeds the dense-matrix cap - ${data.contacts.length} contacts found, too sparse to render as a heatmap here.
+                    ${escapeHtml(data.residue_count)} residues exceeds the dense-matrix cap - ${escapeHtml(data.contacts?.length ?? 0)} contacts found, too sparse to render as a heatmap here.
                 </div>
             `;
+            return;
+        }
+        if (!Array.isArray(data?.matrix) || data.matrix.length === 0) {
+            div.className = "w-full min-h-[36px]";
+            div.innerHTML = `<div class="flex items-center justify-center py-2 text-secondary font-body-sm">No contact map matrix available for this structure.</div>`;
             return;
         }
 
@@ -1719,7 +1812,7 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        Plotly.newPlot(div, [trace], layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(div, [trace], layout);
     }
 
     async loadDifferenceDistance() {
@@ -1750,9 +1843,14 @@ export class AnalyticsTab {
         if (data.capped) {
             div.innerHTML = `
                 <div class="flex items-center justify-center h-full text-secondary font-body-sm text-center px-4">
-                    ${data.column_count} aligned columns exceeds the dense-matrix cap - ${data.differences.length} notable shifts (&gt;3&Aring;) found, too sparse to render as a heatmap here.
+                    ${escapeHtml(data.column_count)} aligned columns exceeds the dense-matrix cap - ${escapeHtml(data.differences?.length ?? 0)} notable shifts (&gt;3&Aring;) found, too sparse to render as a heatmap here.
                 </div>
             `;
+            return;
+        }
+        if (!Array.isArray(data?.matrix) || data.matrix.length === 0) {
+            div.className = "w-full min-h-[36px]";
+            div.innerHTML = `<div class="flex items-center justify-center py-2 text-secondary font-body-sm">No difference-distance matrix available for these structures.</div>`;
             return;
         }
 
@@ -1771,19 +1869,16 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        Plotly.newPlot(div, [trace], layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(div, [trace], layout);
     }
 
     renderPhyloTree() {
         const treeDiv = this.element.querySelector('#phylo-plotly-tree');
         if (!this.treeFig?.data) {
-            if (this.currentRunId) {
-                treeDiv.innerHTML = `
-                    <div class="flex items-center justify-center h-full text-secondary font-body-sm">
-                        No phylogenetic tree figure available.
-                    </div>
-                `;
-            }
+            const msg = this.currentRunId
+                ? 'No phylogenetic tree figure available.'
+                : 'Run alignment to display interactive dendrogram.';
+            treeDiv.innerHTML = `<div class="flex items-center justify-center h-full text-secondary font-body-sm">${msg}</div>`;
             return;
         }
 
@@ -1797,7 +1892,7 @@ export class AnalyticsTab {
             plot_bgcolor: 'rgba(0,0,0,0)',
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
         };
-        Plotly.newPlot(treeDiv, this.treeFig.data, layout, { responsive: true, displayModeBar: false });
+        this._plotSafe(treeDiv, this.treeFig.data, layout);
     }
 
     renderInsightsList() {

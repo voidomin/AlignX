@@ -1449,7 +1449,7 @@ describe('AnalyticsTab', () => {
 
             expect(fetchMutationImpact).not.toHaveBeenCalled();
             expect(tab.element.querySelector('#mutation-impact-result').textContent)
-                .toContain('Enter a residue number and a mutant residue.');
+                .toContain('Enter a positive integer residue number (1 or greater).');
         });
 
         it('shows a graceful message when the fetch fails', async () => {
@@ -1464,7 +1464,7 @@ describe('AnalyticsTab', () => {
             await Promise.resolve();
 
             expect(tab.element.querySelector('#mutation-impact-result').textContent)
-                .toContain('Failed to map this mutation.');
+                .toContain('boom');
         });
     });
 
@@ -1549,7 +1549,7 @@ describe('AnalyticsTab', () => {
 
             expect(submitDdgStabilityJob).not.toHaveBeenCalled();
             expect(tab.element.querySelector('#mutation-ddg-result').textContent)
-                .toContain('Enter a residue number and a mutant residue.');
+                .toContain('Enter a positive integer residue number (1 or greater).');
         });
 
         it('shows a graceful message when submission fails', async () => {
@@ -1564,7 +1564,7 @@ describe('AnalyticsTab', () => {
             await Promise.resolve();
 
             expect(tab.element.querySelector('#mutation-ddg-result').textContent)
-                .toContain('Failed to predict stability impact.');
+                .toContain('boom');
         });
     });
 

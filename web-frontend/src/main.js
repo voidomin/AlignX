@@ -12,6 +12,7 @@ import { DashboardTab } from './components/DashboardTab';
 import { SettingsTab } from './components/SettingsTab';
 import { showExportModal } from './components/ExportModal';
 import { showShortcutsModal } from './components/ShortcutsModal';
+import { showDesktopModal } from './components/DesktopModal';
 import { showGlossaryModal } from './utils/rosettaStone';
 import { showToast, showConfirmDialog } from './utils/toast';
 import {
@@ -40,6 +41,8 @@ class App {
         this.activeTab = 'workspace'; // 'dashboard' | 'workspace' | 'ligands' | 'sequence' | 'analytics' | 'clusters' | 'comparison' | 'history'
         this.currentLigands = [];
         this.isAligning = false;
+        this.maxProteins = App.MAX_PROTEINS;
+        this._standaloneLigandToken = 0;
 
         // Visual figs cached
         this.heatmapFig = null;
@@ -97,6 +100,7 @@ class App {
             onQuickStart: (pdbIds) => this.loadQuickStart(pdbIds),
             onPreviewIn3D: (pdbId, chainId) => {
                 void this.viewer3D.loadSingleStructure(pdbId, chainId);
+                void this._refreshStandaloneLigands(pdbId);
             },
             onSearchByText: (query) => searchStructuresByText(query),
             onStartStoryTour: (tour) => {
@@ -109,6 +113,11 @@ class App {
             selectedPDBs: this.selectedPDBs,
             currentRunId: this.currentRunId,
             onGoToWorkspace: () => this.switchTab('workspace'),
+            onSwitchStructure: (pdbId) => {
+                if (!this.currentRunId && pdbId) {
+                    void this.viewer3D.loadSingleStructure(pdbId, this.chainSelections[pdbId]);
+                }
+            },
             onLigandSelected: (structureIndex, ligandId, contacts, colorMode) => {
                 if (ligandId) {
                     this.viewer3D.showLigandBindingSite(structureIndex, ligandId, contacts, colorMode);
@@ -134,12 +143,14 @@ class App {
             onGoToWorkspace: () => this.switchTab('workspace')
         });
         this.comparisonTab = new ComparisonTab({
-            onGoToWorkspace: () => this.switchTab('workspace')
+            onGoToWorkspace: () => this.switchTab('workspace'),
+            isSharedView: this.isSharedView,
         });
 
         this.historyPanel = new HistoryPanel({
             onReloadRun: (run) => this.reloadPastRun(run),
-            onGoToWorkspace: () => this.switchTab('workspace')
+            onGoToWorkspace: () => this.switchTab('workspace'),
+            isSharedView: this.isSharedView,
         });
 
         this.dashboardTab = new DashboardTab({
@@ -152,9 +163,14 @@ class App {
         });
 
         this.settingsTab = new SettingsTab({
+            isSharedView: this.isSharedView,
             onSettingsUpdated: (settings) => {
                 if (settings?.viewer_default_style) {
                     this.viewer3D.setDefaultStyle(settings.viewer_default_style);
+                }
+                if (typeof settings?.max_proteins === 'number' && settings.max_proteins > 0) {
+                    this.maxProteins = settings.max_proteins;
+                    this.workspaceTab.setMaxProteins?.(settings.max_proteins);
                 }
             }
         });
@@ -173,30 +189,57 @@ class App {
         if (this.isSharedView) {
             const banner = document.createElement('div');
             banner.id = "shared-view-banner";
-            banner.className = "bg-accent/10 border-b border-accent/30 text-center py-2 font-body-sm text-body-sm text-primary";
-            banner.innerText = "Viewing a shared run — read-only.";
+            banner.className = "bg-accent/10 border-b border-accent/30 px-4 py-2 flex flex-wrap items-center justify-center gap-3 font-body-sm text-body-sm text-primary shrink-0";
+            banner.innerHTML = `
+                <span>Viewing a shared run — read-only mode.</span>
+                <button type="button" id="shared-clone-editable-btn" class="px-2.5 py-0.5 rounded bg-surface border border-accent/40 text-accent hover:bg-surface-raised font-label-sm text-[11px] transition-colors">Unlock Editable Copy</button>
+            `;
             container.appendChild(banner);
         }
 
         // 2. Two-column shell: tab content (left) + persistent 3D viewer (right).
-        // Plain flexbox (not CSS grid) — this is the same box-model the app already
-        // used reliably for the 3Dmol canvas before this redesign, just mirrored.
         const gridShell = document.createElement('div');
-        gridShell.className = "flex-1 flex flex-col lg:flex-row overflow-x-visible overflow-y-hidden max-w-[1680px] mx-auto w-full px-2 sm:px-4 lg:px-6";
+        gridShell.className = "flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden max-w-[1680px] mx-auto w-full px-2 sm:px-4 lg:px-6";
 
         const tabContentPane = document.createElement('div');
         tabContentPane.id = "tab-content-pane";
-        tabContentPane.className = "relative z-10 flex-1 overflow-y-auto px-4 lg:px-6";
+        tabContentPane.className = "relative z-10 flex-1 min-w-0 lg:overflow-y-auto px-4 lg:px-6 py-4 lg:py-5";
 
         const viewerColumn = document.createElement('div');
         viewerColumn.id = "viewer-column";
-        viewerColumn.className = "relative z-20 w-full lg:w-[520px] xl:w-[600px] 2xl:w-[660px] shrink-0 flex flex-col max-h-[52vh] lg:max-h-none lg:h-full p-4 lg:py-5 lg:px-0 lg:pl-2";
+        viewerColumn.className = "relative z-30 w-full lg:w-[520px] xl:w-[600px] 2xl:w-[660px] shrink-0 flex flex-col min-h-[380px] lg:min-h-0 lg:h-full py-3 px-2 lg:py-4 lg:pl-3 lg:pr-0";
         viewerColumn.appendChild(this.viewer3D.render());
 
         gridShell.appendChild(tabContentPane);
         gridShell.appendChild(viewerColumn);
         container.appendChild(gridShell);
+
+        // 3. Compact footer bar anchoring both panes cleanly
+        const footer = document.createElement('footer');
+        footer.id = "app-footer";
+        footer.className = "shrink-0 border-t border-border-subtle bg-surface px-4 lg:px-6 py-1.5 text-[11px] font-mono text-secondary";
+        footer.innerHTML = `
+            <div class="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <span class="font-semibold text-primary">StructScope</span>
+                    <span class="text-muted">&middot;</span>
+                    <span class="text-muted">MUSTANG · 3Dmol.js · Foldseek · RCSB PDB</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button type="button" id="footer-glossary-btn" class="hover:text-accent transition-colors">Lab Guide</button>
+                    <button type="button" id="footer-shortcuts-btn" class="hover:text-accent transition-colors">Shortcuts (?)</button>
+                    <button type="button" id="footer-desktop-btn" class="hover:text-accent transition-colors">Desktop Edition</button>
+                    <a href="https://github.com/voidomin/AlignX" target="_blank" rel="noopener noreferrer" class="hover:text-accent transition-colors">GitHub</a>
+                </div>
+            </div>
+        `;
+        container.appendChild(footer);
         rootElement.appendChild(container);
+
+        footer.querySelector('#footer-glossary-btn')?.addEventListener('click', () => showGlossaryModal());
+        footer.querySelector('#footer-shortcuts-btn')?.addEventListener('click', () => showShortcutsModal());
+        footer.querySelector('#footer-desktop-btn')?.addEventListener('click', () => showDesktopModal());
+        container.querySelector('#shared-clone-editable-btn')?.addEventListener('click', () => this.unlockSharedEditableMode());
 
         // Initialize 3Dmol viewer — rendered once here, never re-rendered by tab switching
         this.viewer3D.init3Dmol();
@@ -220,6 +263,12 @@ class App {
         const TAB_KEYS = ['workspace', 'ligands', 'sequence', 'analytics', 'clusters', 'comparison', 'history', 'dashboard', 'settings'];
 
         window.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) {
+                return;
+            }
+            if (document.querySelector('#shortcuts-modal-overlay, #rosetta-glossary-modal, #export-studio-modal, #desktop-download-modal, #structscope-confirm-modal')) {
+                return;
+            }
             const target = e.target;
             if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
                 return;
@@ -239,7 +288,11 @@ class App {
 
             if (e.key === 'r' || e.key === 'R') {
                 e.preventDefault();
-                this.viewer3D?.setCameraPreset('center');
+                if (this.viewer3D?.resetView) {
+                    this.viewer3D.resetView();
+                } else {
+                    this.viewer3D?.setCameraPreset('center');
+                }
                 return;
             }
 
@@ -308,7 +361,7 @@ class App {
         if (!pane) return;
 
         pane.innerHTML = "";
-        pane.className = "flex-1 overflow-y-auto px-4 lg:px-8 animate-tab-fade";
+        pane.className = "relative z-10 flex-1 min-w-0 lg:overflow-y-auto px-4 lg:px-6 py-4 lg:py-5 animate-tab-fade";
 
         if (this.activeTab === 'dashboard') {
             pane.appendChild(this.dashboardTab.render());
@@ -356,9 +409,42 @@ class App {
             if (settings?.viewer_default_style) {
                 this.viewer3D.setDefaultStyle(settings.viewer_default_style);
             }
+            if (typeof settings?.max_proteins === 'number' && settings.max_proteins > 0) {
+                this.maxProteins = settings.max_proteins;
+                this.workspaceTab.setMaxProteins?.(settings.max_proteins);
+            }
         } catch {
             // non-fatal background preference load
         }
+    }
+
+    unlockSharedEditableMode() {
+        this.isSharedView = false;
+        this.workspaceTab.isSharedView = false;
+        this.historyPanel.isSharedView = false;
+        this.settingsTab.isSharedView = false;
+        this.comparisonTab.isSharedView = false;
+        document.getElementById('shared-view-banner')?.remove();
+        const url = new URL(window.location.href);
+        url.searchParams.delete('shared_run');
+        window.history.replaceState({}, '', url.toString());
+        this.updateTabContentPane();
+        showToast('Workspace unlocked for editing.', 'info');
+    }
+
+    clearRunResults() {
+        this.currentRunId = null;
+        this.heatmapFig = null;
+        this.treeFig = null;
+        this.ramachandranStats = null;
+        this.secondaryStructureStats = null;
+        this.tmScoreDf = null;
+        this.rmsdDf = null;
+        this.topBar.setRunActive(false);
+        this.sequenceTab.updateResults(null, null);
+        this.analyticsTab.updateResults(null, null, null, null, null, null, this.buildAnalyticsStructures());
+        this.clustersTab.updateResults(null, this.pdbMetadata);
+        void this.comparisonTab.updateResults(null);
     }
 
     async loadChainsMetadata(newlyAddedIds = []) {
@@ -407,26 +493,31 @@ class App {
                 ? preferredPreviewId
                 : this.selectedPDBs.at(-1);
             void this.viewer3D.loadSingleStructure(targetId, this.chainSelections[targetId]);
-            void this._refreshStandaloneLigands();
+            void this._refreshStandaloneLigands(targetId);
         }
     }
 
-    async _refreshStandaloneLigands() {
+    async _refreshStandaloneLigands(targetId = null) {
         if (this.currentRunId || this.selectedPDBs.length === 0) return;
-        const refId = this.selectedPDBs[0];
+        const refId = (targetId && this.selectedPDBs.includes(targetId)) ? targetId : this.selectedPDBs[0];
+        const reqToken = ++this._standaloneLigandToken;
+        let ligands;
         try {
             const ligData = await fetchLigands(refId, null, true);
-            this.currentLigands = ligData.ligands || [];
+            ligands = ligData.ligands || [];
         } catch {
-            this.currentLigands = [];
+            ligands = [];
         }
-        this.ligandTab.updateLigands(this.currentLigands, null, this.selectedPDBs, null);
+        if (reqToken !== this._standaloneLigandToken || this.currentRunId || !this.selectedPDBs.includes(refId)) {
+            return;
+        }
+        this.currentLigands = ligands;
+        this.ligandTab.updateLigands(this.currentLigands, null, this.selectedPDBs, null, this.selectedPDBs.indexOf(refId));
     }
 
     async startStoryTour(tour) {
         if (!tour?.pdbId) return;
-        this.currentRunId = null;
-        this.topBar.setRunActive(false);
+        this.clearRunResults();
         if (!this.selectedPDBs.includes(tour.pdbId)) {
             this.selectedPDBs = [tour.pdbId];
             this.chainSelections = {};
@@ -436,7 +527,7 @@ class App {
         }
         this.switchTab('workspace');
         await this.viewer3D.playStoryTour(tour);
-        void this._refreshStandaloneLigands();
+        void this._refreshStandaloneLigands(tour.pdbId);
     }
 
     async addPDB(pdbId) {
@@ -444,43 +535,46 @@ class App {
         if (!isValidPdbId(pdbId)) return;
         if (this.selectedPDBs.includes(pdbId)) {
             void this.viewer3D.loadSingleStructure(pdbId, this.chainSelections[pdbId]);
+            void this._refreshStandaloneLigands(pdbId);
+            return;
+        }
+        if (this.selectedPDBs.length >= this.maxProteins) {
+            showToast(`Workspace limit reached (${this.maxProteins} structures max). Remove one before adding another.`, 'warning');
             return;
         }
 
-        this.currentRunId = null;
-        this.topBar.setRunActive(false);
+        const prevPDBs = [...this.selectedPDBs];
         this.selectedPDBs.push(pdbId);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         const ok = await this.loadChainsMetadata([pdbId]);
         if (ok) {
+            this.clearRunResults();
             this.syncViewerToStructureCount(pdbId);
+        } else if (this.selectedPDBs.length === prevPDBs.length && this.currentRunId) {
+            this.topBar.setRunActive(Boolean(this.currentRunId));
         }
     }
 
     async addManyPDBs(pdbIds) {
-        const room = App.MAX_PROTEINS - this.selectedPDBs.length;
+        const room = this.maxProteins - this.selectedPDBs.length;
         const accepted = pdbIds.slice(0, Math.max(room, 0));
         const overCap = pdbIds.length - accepted.length;
 
-        if (accepted.length > 0) {
-            this.currentRunId = null;
-            this.topBar.setRunActive(false);
-        }
         this.selectedPDBs.push(...accepted);
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         let ok = true;
         if (accepted.length > 0) ok = await this.loadChainsMetadata(accepted);
-        if (ok) this.syncViewerToStructureCount(accepted[0]);
+        if (ok && accepted.length > 0) {
+            this.clearRunResults();
+            this.syncViewerToStructureCount(accepted[0]);
+        }
 
         return { added: ok ? accepted : [], overCap };
     }
 
-    // The upload endpoint already returns full chain info for the one
-    // structure it saved, so unlike addPDB()/addManyPDBs() this doesn't need
-    // a follow-up loadChainsMetadata() round trip.
     async uploadStructure(file) {
-        if (this.selectedPDBs.length >= App.MAX_PROTEINS) {
-            throw new Error(`Workspace limit is ${App.MAX_PROTEINS} structures.`);
+        if (this.selectedPDBs.length >= this.maxProteins) {
+            throw new Error(`Workspace limit is ${this.maxProteins} structures.`);
         }
 
         const data = await apiUploadStructure(file);
@@ -491,18 +585,15 @@ class App {
         if (info.chains && info.chains.length > 0) {
             this.chainSelections[structureId] = info.chains[0].id;
         }
-        this.currentRunId = null;
-        this.topBar.setRunActive(false);
         this.selectedPDBs.push(structureId);
+        this.clearRunResults();
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.syncViewerToStructureCount(structureId);
     }
 
-    // Same one-round-trip shape as uploadStructure() above - the predict
-    // endpoint already returns full chain info for the structure it saved.
     async predictFromSequence(sequence) {
-        if (this.selectedPDBs.length >= App.MAX_PROTEINS) {
-            throw new Error(`Workspace limit is ${App.MAX_PROTEINS} structures.`);
+        if (this.selectedPDBs.length >= this.maxProteins) {
+            throw new Error(`Workspace limit is ${this.maxProteins} structures.`);
         }
 
         const data = await apiPredictFromSequence(sequence);
@@ -513,9 +604,8 @@ class App {
         if (info.chains && info.chains.length > 0) {
             this.chainSelections[structureId] = info.chains[0].id;
         }
-        this.currentRunId = null;
-        this.topBar.setRunActive(false);
         this.selectedPDBs.push(structureId);
+        this.clearRunResults();
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.syncViewerToStructureCount(structureId);
     }
@@ -523,19 +613,15 @@ class App {
     removePDB(pdbId) {
         this.selectedPDBs = this.selectedPDBs.filter(pid => pid !== pdbId);
         delete this.chainSelections[pdbId];
-        if (this.selectedPDBs.length < 2) {
-            this.currentRunId = null;
-            this.topBar.setRunActive(false);
-        }
+        this.clearRunResults();
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.syncViewerToStructureCount();
     }
 
     async loadQuickStart(pdbIds) {
-        this.currentRunId = null;
-        this.topBar.setRunActive(false);
         this.selectedPDBs = [...pdbIds];
         this.chainSelections = {};
+        this.clearRunResults();
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.switchTab('workspace');
         const ok = await this.loadChainsMetadata(pdbIds);
@@ -592,8 +678,12 @@ class App {
             // switch to any of the other N structures on demand.
             const refId = this.selectedPDBs[0];
             this.currentLigands = [];
-            const ligData = await fetchLigands(refId, results.id);
-            this.currentLigands = ligData.ligands || [];
+            try {
+                const ligData = await fetchLigands(refId, results.id);
+                this.currentLigands = ligData.ligands || [];
+            } catch (ligErr) {
+                console.warn("Failed to load alignment ligands:", ligErr);
+            }
 
             // Update tabs
             this.topBar.setRunActive(true);
@@ -629,6 +719,8 @@ class App {
                 run = await fetchRun(run.id);
             } catch (err) {
                 console.error('Failed to fetch full run details:', err);
+                showToast(`Could not load saved run: ${err.message}`, 'error');
+                return;
             }
         }
 
@@ -653,26 +745,15 @@ class App {
         // means handing that saved result back to the Workspace tab's
         // DiscoveryPanel, the same as a live "What is this?" run would.
         if (metadata?.run_type === 'discover') {
-            this.currentRunId = null;
-            this.topBar.setRunActive(false);
             this.chainSelections = {};
-            this.heatmapFig = null;
-            this.treeFig = null;
-            this.ramachandranStats = null;
-            this.secondaryStructureStats = null;
-            this.tmScoreDf = null;
-            this.rmsdDf = null;
-
+            this.clearRunResults();
             this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-            this.activeTab = 'workspace';
-            this.updateTabContentPane();
+            this.switchTab('workspace');
             this.syncViewerToStructureCount();
             this.workspaceTab.showSavedDiscoveryResults(metadata.results);
             void this.loadChainsMetadata();
             return;
         }
-
-        this.activeTab = 'sequence';
 
         this.currentRunId = run.id;
 
@@ -698,9 +779,8 @@ class App {
             this.rmsdDf = null;
         }
 
-        // Update tabs state
+        // Update tabs state cleanly before switching UI
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
-        this.updateTabContentPane();
 
         // Render 3D Superposition (all N structures)
         await this.viewer3D.loadSuperposition(
@@ -748,6 +828,10 @@ class App {
     }
 
     async resetWorkspace() {
+        if (this.isAligning) {
+            showToast('An alignment is still running — please wait for it to finish before resetting.', 'warning');
+            return;
+        }
         const confirmed = await showConfirmDialog({
             title: 'Reset Workspace',
             message: 'Clear all currently loaded structures and reset the active 3D view?',
@@ -759,30 +843,11 @@ class App {
             this.selectedPDBs = [];
             this.chainSelections = {};
             this.pdbMetadata = {};
-            this.currentRunId = null;
             this.currentLigands = [];
-            this.activeTab = 'workspace';
-            this.heatmapFig = null;
-            this.treeFig = null;
-            this.ramachandranStats = null;
-            this.secondaryStructureStats = null;
-            this.tmScoreDf = null;
-            this.rmsdDf = null;
-
-            // Reload to a true empty state, not a re-seeded example pair -
-            // "New Workspace" means new/empty, and this is also what
-            // resurfaces the quick-start prompt (WorkspaceTab's own
-            // empty-state rendering) instead of leaving the user staring
-            // at unexplained pre-loaded data.
+            this.clearRunResults();
             this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
             this.ligandTab.updateLigands([], null, this.selectedPDBs);
-            this.sequenceTab.updateResults(null, null);
-            this.analyticsTab.updateResults(null, null, null, null, null, null, []);
-            this.clustersTab.updateResults(null, null);
-            void this.comparisonTab.updateResults(null);
             this.viewer3D.reset();
-            this.topBar.setRunActive(false);
-
             this.switchTab('workspace');
         }
     }

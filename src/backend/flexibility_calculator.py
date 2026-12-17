@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from Bio.PDB import PDBParser
 from scipy.linalg import eigh
 
+from src.backend.pdb_manager import parse_structure_file
 from src.utils.logger import get_logger
 
 logger = get_logger()
@@ -52,8 +52,7 @@ def calculate_gnm_flexibility(
     residues, or on any parse/computation failure.
     """
     try:
-        parser = PDBParser(QUIET=True)
-        structure = parser.get_structure("s", str(pdb_path))
+        structure = parse_structure_file(pdb_path)
         model = next(iter(structure))
 
         residues = [
