@@ -44,6 +44,25 @@ class DiscoveryCoordinator:
             config, cache_db=self.history_db
         )
 
+    def _execute_search(
+        self, structure_path: Path, databases: list[str]
+    ) -> tuple[bool, str, list[dict[str, Any]] | None, list[str]]:
+        backend = self.config.get("foldseek", {}).get("backend", "api")
+        if backend == "local":
+            success, msg, hits = self._search_local(structure_path)
+            if not success:
+                return False, msg, None, databases
+            local_db = self.config["foldseek"]["local"]["database_dir"]
+            return True, msg, hits, [f"local:{local_db}"]
+
+        try:
+            raw_result = asyncio.run(
+                self.foldseek_client.search(structure_path, databases)
+            )
+        except FoldseekError as e:
+            return False, f"Foldseek search failed: {e}", None, databases
+        return True, "", self.foldseek_client.parse_hits(raw_result), databases
+
     def run_discovery_pipeline(
         self,
         pdb_id: str,
@@ -63,7 +82,9 @@ class DiscoveryCoordinator:
             (each hit: target, prob, eval, seqId, alnLength, qStartPos/qEndPos).
         """
         try:
-            if not PDBManager.validate_pdb_id(pdb_id):
+            source = PDBManager.detect_source(pdb_id)
+            local_file = self.pdb_manager._resolve_output_file(pdb_id, source)
+            if not PDBManager.validate_pdb_id(pdb_id) and not local_file.exists():
                 return False, f"Invalid structure identifier: {pdb_id}", None
 
             databases = databases or self.config.get("foldseek", {}).get(
@@ -76,23 +97,11 @@ class DiscoveryCoordinator:
             if not success or not structure_path:
                 return False, f"Failed to download {pdb_id}: {msg}", None
 
-            backend = self.config.get("foldseek", {}).get("backend", "api")
-            if backend == "local":
-                success, msg, hits = self._search_local(structure_path)
-                if not success:
-                    return False, msg, None
-                databases = [
-                    f"local:{self.config['foldseek']['local']['database_dir']}"
-                ]
-            else:
-                try:
-                    raw_result = asyncio.run(
-                        self.foldseek_client.search(structure_path, databases)
-                    )
-                except FoldseekError as e:
-                    return False, f"Foldseek search failed: {e}", None
-
-                hits = self.foldseek_client.parse_hits(raw_result)
+            ok, search_msg, hits, databases = self._execute_search(
+                structure_path, databases
+            )
+            if not ok or hits is None:
+                return False, search_msg, None
 
             # Annotation lookups are best-effort: a flaky InterPro/QuickGO
             # response must not fail the whole discovery run when we already

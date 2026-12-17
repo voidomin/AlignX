@@ -94,8 +94,9 @@ describe('SequenceTab', () => {
         expect(fetchSequence).toHaveBeenCalledWith('run_123');
         const wrapper = tab.element.querySelector('#sequence-alignment-grid-wrapper');
         expect(wrapper.textContent).toContain('4RLT_A');
+        expect(wrapper.textContent).toContain('Position');
         expect(wrapper.textContent).toContain('Consensus');
-        expect(wrapper.querySelectorAll('table tbody tr')).toHaveLength(3); // 2 sequences + consensus row
+        expect(wrapper.querySelectorAll('table tbody tr')).toHaveLength(4); // Position ruler + 2 sequences + consensus row
     });
 
     it('shows an error message when sequence parsing fails', async () => {
@@ -442,7 +443,7 @@ describe('SequenceTab', () => {
             await Promise.resolve();
 
             expect(tab.element.querySelector('#clustalo-result-wrapper').textContent)
-                .toContain('Failed to run sequence-only alignment.');
+                .toContain('Failed to run sequence-only alignment: boom');
         });
 
         it('disables the button with no run loaded and re-enables it once one is set', () => {
@@ -700,5 +701,58 @@ describe('SequenceTab', () => {
                 expect(details.open).toBe(false);
             });
         });
+    });
+
+    it('supports keyboard activation on grid cells and restores cached tools on same-run updateResults', async () => {
+        fetchSequence.mockResolvedValue({
+            sequences: { '4RLT_A': 'ACDE', '3UG9_B': 'ACDE' },
+            conservation: [1, 1, 1, 1],
+        });
+        const onHighlightResidues = vi.fn();
+        const tab = new SequenceTab({ onHighlightResidues });
+        tab.render();
+        tab.updateResults('run_1', { rmsd: 0.8 });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const firstCell = tab.element.querySelector('.seq-res-cell');
+        firstCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(onHighlightResidues).toHaveBeenCalled();
+
+        tab._cachedMotifQuery = 'ACD';
+        tab.motifMatches = { '4RLT_A': [1] };
+        tab._cachedClustalFasta = '>4RLT\nACDE\n>3UG9\nACDE';
+        tab._cachedConservation = { header: '4RLT_A', profile: [{ position: 1, conservation: 1, most_common: 'A', num_homologs: 1, residue_counts: { A: 1 } }], numHits: 1 };
+        tab.updateResults('run_1', { rmsd: 0.8 });
+        await Promise.resolve();
+
+        expect(tab.element.querySelector('#motif-search-input').value).toBe('ACD');
+        expect(tab.element.querySelector('#clustalo-result-wrapper').textContent).toContain('4RLT');
+        expect(tab.element.querySelector('#conservation-result-wrapper').textContent).toContain('homolog');
+    });
+
+    it('clears the logo container when runConservationSearch fails', async () => {
+        fetchSequence.mockResolvedValue({
+            sequences: { '4RLT_A': 'MVHLTPEEKSAVTALWGKVNV' },
+            conservation: Array(21).fill(1),
+        });
+        submitConservationJob.mockRejectedValue(new Error('blast down'));
+
+        const tab = new SequenceTab();
+        tab.render();
+        tab.updateResults('run_1', { rmsd: 1.0 });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const logo = tab.element.querySelector('#conservation-logo-plotly');
+        logo.classList.remove('hidden');
+        logo.innerHTML = '<div>stale</div>';
+
+        tab.element.querySelector('#conservation-run-btn').click();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(logo.classList.contains('hidden')).toBe(true);
+        expect(tab.element.querySelector('#conservation-result-wrapper').textContent).toContain('blast down');
     });
 });

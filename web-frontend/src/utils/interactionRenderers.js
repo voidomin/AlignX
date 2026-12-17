@@ -11,6 +11,8 @@
 // exception to that - a bare recognized metal-ion ligand gets real
 // coordination-geometry classification now that ligand_analyzer.py no
 // longer filters metals out as noise.
+import { escapeHtml } from '../escapeHtml';
+
 export function dotColorForType(type) {
     switch (type) {
         case 'Hydrogen Bond': return 'bg-accent';
@@ -24,12 +26,16 @@ export function dotColorForType(type) {
 export function buildContactRow(item) {
     const tr = document.createElement('tr');
     const resn = item.resn || item.residue || "UNK";
+    const dist = typeof item.distance === 'number' && Number.isFinite(item.distance)
+        ? item.distance.toFixed(1)
+        : '--';
+    const typeText = item.type || 'Unknown';
     tr.innerHTML = `
-        <td class="px-0 py-2.5">${resn}</td>
-        <td class="px-3 py-2.5">${item.chain}</td>
-        <td class="px-3 py-2.5 text-right text-secondary group-hover:text-primary">${item.resi}</td>
-        <td class="px-3 py-2.5 text-right font-semibold">${item.distance.toFixed(1)}</td>
-        <td class="px-3 py-2.5"><span class="inline-flex items-center gap-1.5 text-secondary"><span class="w-1.5 h-1.5 rounded-full ${dotColorForType(item.type)}"></span>${item.type}</span></td>
+        <td class="px-0 py-2.5">${escapeHtml(resn)}</td>
+        <td class="px-3 py-2.5">${escapeHtml(item.chain ?? '?')}</td>
+        <td class="px-3 py-2.5 text-right text-secondary group-hover:text-primary">${escapeHtml(item.resi ?? '?')}</td>
+        <td class="px-3 py-2.5 text-right font-semibold">${escapeHtml(dist)}</td>
+        <td class="px-3 py-2.5"><span class="inline-flex items-center gap-1.5 text-secondary"><span class="w-1.5 h-1.5 rounded-full ${dotColorForType(typeText)}"></span>${escapeHtml(typeText)}</span></td>
     `;
     return tr;
 }
@@ -153,22 +159,29 @@ export function render2DInteractionMap(containerEl, ligandName, contacts, onResi
         distText.setAttribute('fill', '#94A3B8');
         distText.setAttribute('font-family', 'sans-serif');
         distText.setAttribute('font-size', '9');
-        distText.textContent = `${item.distance.toFixed(1)}Å`;
+        const dist = typeof item.distance === 'number' && Number.isFinite(item.distance)
+            ? `${item.distance.toFixed(1)}Å`
+            : '--';
+        distText.textContent = dist;
         linesGroup.appendChild(distText);
 
         // Residue Node Group
+        const resn = item.resn || item.residue || 'RES';
         const resNode = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        resNode.setAttribute('class', 'cursor-pointer group');
-        resNode.setAttribute('data-resi', item.resi);
+        resNode.setAttribute('class', 'cursor-pointer group svg-contact-node focus:outline-none');
+        resNode.dataset.resi = String(item.resi ?? '');
+        resNode.setAttribute('role', 'button');
+        resNode.setAttribute('tabindex', '0');
+        resNode.setAttribute('aria-label', `${resn} ${item.resi ?? ''} (${item.type || 'contact'}, ${dist})`);
 
         const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
         circle.setAttribute('cx', nx);
         circle.setAttribute('cy', ny);
-        circle.setAttribute('r', '17');
+        circle.setAttribute('r', '20');
         circle.setAttribute('fill', '#1E293B');
         circle.setAttribute('stroke', strokeColor);
         circle.setAttribute('stroke-width', '2');
-        circle.setAttribute('class', 'transition-all group-hover:scale-110 group-hover:stroke-amber-400');
+        circle.setAttribute('class', 'transition-all [transform-box:fill-box] origin-center group-hover:scale-110 group-focus:scale-110 group-hover:stroke-amber-400 group-focus:stroke-amber-400');
 
         const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         label.setAttribute('x', nx);
@@ -176,9 +189,8 @@ export function render2DInteractionMap(containerEl, ligandName, contacts, onResi
         label.setAttribute('text-anchor', 'middle');
         label.setAttribute('fill', '#F9FAFB');
         label.setAttribute('font-family', 'monospace');
-        label.setAttribute('font-size', '9.5');
+        label.setAttribute('font-size', '9');
         label.setAttribute('font-weight', '600');
-        const resn = item.resn || item.residue || 'RES';
         label.textContent = `${resn}${item.resi}`;
 
         resNode.appendChild(circle);
@@ -186,6 +198,12 @@ export function render2DInteractionMap(containerEl, ligandName, contacts, onResi
 
         if (typeof onResidueClick === 'function') {
             resNode.addEventListener('click', () => onResidueClick(item));
+            resNode.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onResidueClick(item);
+                }
+            });
         }
 
         nodesGroup.appendChild(resNode);
@@ -196,5 +214,11 @@ export function render2DInteractionMap(containerEl, ligandName, contacts, onResi
     svg.appendChild(nodesGroup);
 
     containerEl.appendChild(svg);
+    if (contacts.length > 14) {
+        const note = document.createElement('span');
+        note.className = 'block font-body-sm text-[11px] text-muted mt-1';
+        note.textContent = `Showing closest 14 of ${contacts.length} contacts in 2D map — see all ${contacts.length} in the table below.`;
+        containerEl.appendChild(note);
+    }
 }
 

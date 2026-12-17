@@ -17,7 +17,7 @@ body {
     transition: background-color 0.15s ease;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
     background: #EA9985;
 }
 
@@ -56,7 +56,7 @@ body {
     transition: background-color 0.15s ease;
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover:not(:disabled) {
     background: theme(colors.surface-raised);
 }
 
@@ -118,11 +118,9 @@ body {
 @keyframes fadeInScale {
     from {
         opacity: 0;
-        transform: translateY(3px);
     }
     to {
         opacity: 1;
-        transform: translateY(0);
     }
 }
 
@@ -136,12 +134,12 @@ body {
    caption, generous vertical rhythm, a hairline rule between sections.
    --------------------------------------------------------------------- */
 .editorial-section {
-    padding: 56px 0;
+    padding: 36px 0 48px;
     border-bottom: 1px solid theme(colors.border-subtle);
 }
 
 .editorial-section:first-child {
-    padding-top: 0;
+    padding-top: 8px;
 }
 
 .editorial-section:last-child {

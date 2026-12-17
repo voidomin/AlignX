@@ -337,6 +337,7 @@ def health_check():
         "status": "healthy",
         "mustang_installed": mustang_ok,
         "mustang_message": mustang_msg,
+        "mustang_backend": "wsl" if coordinator.mustang_runner.use_wsl else "native",
     }
 
 
@@ -413,6 +414,9 @@ def update_settings(update: SettingsUpdate):
         ] = update.heatmap_colormap
         config["visualization"]["viewer_default_style"] = update.viewer_default_style
 
+        from src.backend.mustang_runner import MustangRunner
+
+        MustangRunner._cached_installation = None
         save_config(config)
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1308,6 +1312,12 @@ async def submit_alignment_job(
         raise HTTPException(
             status_code=400, detail="At least 2 PDB IDs are required for alignment."
         )
+    max_proteins = config.get("core", {}).get("max_proteins", 20)
+    if len(pdb_ids) > max_proteins:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many structures ({len(pdb_ids)}): maximum allowed per run is {max_proteins}.",
+        )
     for pid in pdb_ids:
         _safe_segment(pid, "pdb_id")
     _safe_segment(session_id, "session_id")
@@ -1457,7 +1467,10 @@ async def submit_discovery_job(
     if not pdb_id or not pdb_id.strip():
         raise HTTPException(status_code=400, detail="pdb_id is required.")
     _safe_segment(pdb_id, "pdb_id")
-    if not PDBManager.validate_pdb_id(pdb_id):
+    _safe_segment(session_id, "session_id")
+    if not PDBManager.validate_pdb_id(pdb_id) and not _find_structure_pdb_path(
+        pdb_id, None, session_id
+    ):
         raise HTTPException(
             status_code=400, detail=f"Invalid structure identifier: {pdb_id}"
         )
@@ -1466,7 +1479,6 @@ async def submit_discovery_job(
             FoldseekClient.validate_databases(databases)
         except FoldseekError as e:
             raise HTTPException(status_code=400, detail=str(e))
-    _safe_segment(session_id, "session_id")
     webhook_url = await _validate_webhook_url(webhook_url)
 
     job_id = uuid.uuid4().hex
@@ -1721,11 +1733,9 @@ def _get_wildtype_residue_letter(pdb_path: Path, chain: str, resi: int) -> str |
     this works for any structure regardless of whether a UniProt
     accession resolves, since DDMut operates on the structure's own
     author numbering, not a UniProt position."""
-    from Bio.PDB import PDBParser
     from Bio.PDB.Polypeptide import protein_letters_3to1
 
-    parser = PDBParser(QUIET=True)
-    structure = parser.get_structure("structure", str(pdb_path))
+    structure = parse_structure_file(pdb_path)
     try:
         model = next(iter(structure))
     except StopIteration:
@@ -2764,6 +2774,7 @@ async def get_structure_file(
     run_id: Annotated[str | None, Query()] = None,
     session_id: Annotated[str | None, Query()] = None,
     ensure_downloaded: Annotated[bool, Query()] = False,
+    download: Annotated[bool, Query()] = False,
 ):
     """
     Download a structure's raw PDB/mmCIF file directly by id. When
@@ -2788,7 +2799,12 @@ async def get_structure_file(
     content = await asyncio.to_thread(
         pdb_path.read_text, encoding="utf-8", errors="replace"
     )
-    return PlainTextResponse(content=content, media_type=_TEXT_PLAIN)
+    headers = (
+        {"Content-Disposition": f'attachment; filename="{pdb_path.name}"'}
+        if download
+        else None
+    )
+    return PlainTextResponse(content=content, media_type=_TEXT_PLAIN, headers=headers)
 
 
 async def _resolve_or_download_pdb_path(

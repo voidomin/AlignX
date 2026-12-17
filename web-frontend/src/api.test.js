@@ -808,4 +808,41 @@ describe('api.js request-ID validation', () => {
         mockFetchOnce({}, false, 500);
         await expect(searchStructuresByText('jellyfish')).rejects.toThrow('Plain-English search failed');
     });
+
+    it('formats FastAPI array detail validation errors and HTTP status fallback for non-JSON responses', async () => {
+        const { fetchClusters, fetchStats } = await import('./api.js');
+
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 422,
+            json: async () => ({ detail: [{ loc: ['body', 'threshold'], msg: 'Input should be greater than 0' }] }),
+        });
+        await expect(fetchClusters({ index: ['A'], data: [[0]] }, -1)).rejects.toThrow('Input should be greater than 0');
+
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 502,
+            json: async () => { throw new SyntaxError('Unexpected token <'); },
+        });
+        await expect(fetchStats()).rejects.toThrow('(502)');
+    });
+
+    it('threads optional runId/sessionId on submitDdgStabilityJob and omits empty exclude_run_id on fetchComparisonRuns', async () => {
+        const { submitDdgStabilityJob, fetchComparisonRuns } = await import('./api.js');
+
+        mockFetchOnce({ job_id: 'ddg1', status: 'queued' });
+        await submitDdgStabilityJob('4HHB', 'A', 6, 'V', undefined, 'run_9', 'sess_1');
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({
+            pdb_id: '4HHB',
+            chain: 'A',
+            resi: 6,
+            mutant: 'V',
+            run_id: 'run_9',
+            session_id: 'sess_1',
+        });
+
+        mockFetchOnce({ runs: [] });
+        await fetchComparisonRuns('');
+        expect(global.fetch.mock.calls[0][0]).not.toContain('exclude_run_id=');
+    });
 });

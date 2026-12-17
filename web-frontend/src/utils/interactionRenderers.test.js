@@ -92,6 +92,20 @@ describe('interactionRenderers', () => {
 
             nodes[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
             expect(onResidueClick).toHaveBeenCalledWith(contacts[0]);
+
+            nodes[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(onResidueClick).toHaveBeenCalledWith(contacts[1]);
+
+            const many = Array.from({ length: 16 }, (_, i) => ({
+                resn: 'ALA',
+                chain: 'A',
+                resi: i + 1,
+                distance: 2.5 + i * 0.1,
+                type: 'Hydrophobic',
+            }));
+            const container2 = document.createElement('div');
+            render2DInteractionMap(container2, 'HEM_A_1', many, onResidueClick);
+            expect(container2.textContent).toContain('Showing closest 14 of 16 contacts');
         });
     });
 });

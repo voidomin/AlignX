@@ -161,6 +161,8 @@ describe('HistoryPanel', () => {
 
         const shareBtn = panel.element.querySelector('.share-run-btn');
         shareBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
 
         expect(shareBtn.innerText).toBe('Copied!');
     });
@@ -180,6 +182,8 @@ describe('HistoryPanel', () => {
 
         panel.element.querySelector('.delete-run-btn').click();
         await Promise.resolve();
+        document.getElementById('confirm-modal-accept-btn')?.click();
+        await Promise.resolve();
         await Promise.resolve();
 
         expect(deleteRun).toHaveBeenCalledWith('run_1');
@@ -189,7 +193,6 @@ describe('HistoryPanel', () => {
     });
 
     it('does not delete when the confirm dialog is cancelled', async () => {
-        vi.stubGlobal('confirm', vi.fn(() => false));
         fetchHistory.mockResolvedValue({ runs: [makeRun('run_1')], total: 1 });
 
         const panel = new HistoryPanel({ onReloadRun: vi.fn(), onClose: vi.fn() });
@@ -198,6 +201,8 @@ describe('HistoryPanel', () => {
         await Promise.resolve();
 
         panel.element.querySelector('.delete-run-btn').click();
+        await Promise.resolve();
+        document.getElementById('confirm-modal-cancel-btn')?.click();
         await Promise.resolve();
 
         expect(deleteRun).not.toHaveBeenCalled();
@@ -214,6 +219,8 @@ describe('HistoryPanel', () => {
         await Promise.resolve();
 
         panel.element.querySelector('.delete-run-btn').click();
+        await Promise.resolve();
+        document.getElementById('confirm-modal-accept-btn')?.click();
         await Promise.resolve();
         await Promise.resolve();
 
@@ -234,6 +241,8 @@ describe('HistoryPanel', () => {
         await Promise.resolve();
 
         panel.element.querySelector('#history-clear-all-btn').click();
+        await Promise.resolve();
+        document.getElementById('confirm-modal-accept-btn')?.click();
         await Promise.resolve();
         await Promise.resolve();
 
@@ -352,7 +361,7 @@ describe('HistoryPanel', () => {
             await Promise.resolve();
             await Promise.resolve();
 
-            expect(alert).toHaveBeenCalledWith('boom');
+            expect(document.getElementById('structscope-toast-container')?.textContent).toContain('boom');
             expect(row.querySelector('[data-field="notes-editor"]').classList.contains('hidden')).toBe(false);
         });
     });
@@ -480,6 +489,30 @@ describe('HistoryPanel', () => {
             expect(panel.element.querySelector('#history-runs-list').textContent).toContain('No past runs match');
             panel.element.querySelector('#history-goto-workspace-btn').click();
             expect(onGoToWorkspace).toHaveBeenCalledTimes(1);
+        });
+
+        it('filters runs by metadata.notes and metadata.tags, and disables mutations in shared view', async () => {
+            fetchHistory.mockResolvedValue({
+                runs: [
+                    { ...makeRun('run_1'), metadata: { notes: 'catalytic triad', tags: ['kinase'] } },
+                    { ...makeRun('run_2'), metadata: { notes: 'control', tags: ['other'] } },
+                ],
+                total: 2,
+            });
+            const onReloadRun = vi.fn();
+            const panel = new HistoryPanel({ onReloadRun, isSharedView: true });
+            panel.render();
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(panel.element.querySelector('#history-clear-all-btn')).toBeNull();
+            expect(panel.element.querySelector('.delete-run-btn')).toBeNull();
+
+            const search = panel.element.querySelector('#history-search-input');
+            search.value = 'catalytic';
+            search.dispatchEvent(new Event('input'));
+            expect(panel.element.querySelector('#history-runs-list').textContent).toContain('run_1');
+            expect(panel.element.querySelector('#history-runs-list').textContent).not.toContain('run_2');
         });
     });
 });

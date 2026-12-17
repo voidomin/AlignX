@@ -76,6 +76,8 @@ export class WorkspaceTab {
         this.batchInputVisible = false;
         this.predictInputVisible = false;
         this.isPredicting = false;
+        this.isAligning = false;
+        this.maxProteins = props.maxProteins || 20;
         this.activeShowcaseTab = getExperienceMode() === 'explorer' ? 'tours' : 'demos';
         this.discoveryPanelVisible = false;
         this.discoveryPanel = new DiscoveryPanel({
@@ -109,7 +111,7 @@ export class WorkspaceTab {
                     <span class="eyebrow">Fig. — Workspace</span>
                     <h2 class="section-title">Structures &amp; parameters</h2>
                 </div>
-                <span id="workspace-pdb-count-badge" class="font-label-sm text-label-sm text-secondary">0 Proteins</span>
+                <span id="workspace-pdb-count-badge" class="px-2.5 py-0.5 rounded-full bg-surface-raised border border-border-subtle font-mono text-[11px] text-secondary">0 Proteins</span>
             </header>
 
             <div class="section-body flex flex-col gap-4">
@@ -142,10 +144,10 @@ export class WorkspaceTab {
                             </button>
                         </div>
                     </div>
-                    <span id="workspace-input-feedback" class="hidden font-body-sm text-[11px] text-warning"></span>
+                    <span id="workspace-input-feedback" role="alert" aria-live="polite" class="hidden font-body-sm text-[11px] text-warning"></span>
                     <div id="workspace-add-pdb-suggestions" class="flex flex-wrap gap-2"></div>
                     <div id="workspace-text-search-results" class="hidden flex-col gap-2 p-3 rounded-lg bg-surface-raised border border-border-subtle"></div>
-                    <span id="workspace-upload-structure-feedback" class="font-body-sm text-[11px] text-secondary"></span>
+                    <span id="workspace-upload-structure-feedback" role="status" aria-live="polite" class="hidden font-body-sm text-[11px] text-secondary"></span>
 
                     <div id="workspace-batch-add-container" class="flex flex-col gap-2 p-3 rounded-md bg-surface-raised border border-border-subtle ${this.batchInputVisible ? '' : 'hidden'}">
                         <textarea id="workspace-batch-pdb-input" rows="3" placeholder="Paste PDB IDs or accessions, separated by commas, spaces, or new lines (e.g. 4RLT, 3UG9, AF-P69905-F1)" aria-label="Paste multiple PDB IDs or accessions" class="w-full bg-surface border border-border rounded-md px-3 py-2 text-body-sm text-primary focus:outline-none focus:border-accent font-mono uppercase"></textarea>
@@ -237,10 +239,28 @@ export class WorkspaceTab {
         this.refreshPDBList();
         this._syncExperienceModeVisibility();
 
+        if (this.isUploading) {
+            const uploadBtn = this.element.querySelector('#workspace-upload-structure-btn');
+            if (uploadBtn) uploadBtn.disabled = true;
+        }
+        if (this.isPredicting) {
+            const predictBtn = this.element.querySelector('#workspace-predict-btn');
+            if (predictBtn) predictBtn.disabled = true;
+        }
+        if (this.isAligning) {
+            this.setAligning(true);
+        }
+
         if (this.discoveryPanelVisible) {
             this.element.querySelector('#workspace-discovery-panel-slot').appendChild(this.discoveryPanel.render());
         }
         return div;
+    }
+
+    setMaxProteins(limit) {
+        if (typeof limit === 'number' && limit > 0) {
+            this.maxProteins = limit;
+        }
     }
 
     setupEventListeners() {
@@ -253,15 +273,16 @@ export class WorkspaceTab {
             suggestionsContainer.innerHTML = "";
             const items = (list && list.length > 0) ? list.slice(0, 4) : [];
             items.forEach(item => {
-                const span = document.createElement('span');
-                span.className = "px-1.5 py-0.5 rounded-md bg-surface-raised border border-border-subtle font-label-sm text-label-sm text-secondary cursor-pointer hover:text-primary transition-colors";
-                span.innerText = item;
-                span.addEventListener('click', () => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = "px-2 py-0.5 rounded-md bg-surface-raised border border-border-subtle font-label-sm text-label-sm text-secondary cursor-pointer hover:text-primary hover:border-border transition-colors";
+                btn.textContent = item;
+                btn.addEventListener('click', () => {
                     this.onAddPDB(item);
                     addInput.value = "";
                     renderSuggestions([]);
                 });
-                suggestionsContainer.appendChild(span);
+                suggestionsContainer.appendChild(btn);
             });
         };
 
@@ -277,6 +298,7 @@ export class WorkspaceTab {
         const clearTextSearch = () => {
             if (!textSearchContainer) return;
             textSearchContainer.classList.add('hidden');
+            textSearchContainer.classList.remove('flex');
             textSearchContainer.innerHTML = '';
         };
 
@@ -287,6 +309,7 @@ export class WorkspaceTab {
             }
             setInputFeedback('');
             textSearchContainer.classList.remove('hidden');
+            textSearchContainer.classList.add('flex');
             textSearchContainer.innerHTML = `<span class="font-body-sm text-[11px] text-secondary">Searching proteins matching "${escapeHtml(rawQuery)}"…</span>`;
             try {
                 const data = await this.onSearchByText(rawQuery);
@@ -355,6 +378,7 @@ export class WorkspaceTab {
         addInput.addEventListener('input', () => {
             clearTimeout(this.suggestTimeout);
             setInputFeedback('');
+            clearTextSearch();
             const q = addInput.value.trim();
             if (q.length < 1) {
                 renderSuggestions([]);
@@ -362,7 +386,9 @@ export class WorkspaceTab {
             }
             this.suggestTimeout = setTimeout(() => {
                 fetchSuggestions(q).then(data => {
-                    renderSuggestions(data.suggestions);
+                    if (addInput.value.trim() === q) {
+                        renderSuggestions(data.suggestions);
+                    }
                 }).catch(err => {
                     console.error("Autocomplete suggestions failed:", err);
                 });
@@ -449,9 +475,10 @@ export class WorkspaceTab {
 
                 const parts = [];
                 if (addedCount > 0) parts.push(`Added ${addedCount}.`);
+                else if (toAdd.length > 0 && overCap === 0) parts.push('Could not fetch structure metadata — check the ID(s) or connection.');
                 if (duplicates > 0) parts.push(`Skipped ${duplicates} already in the workspace.`);
                 if (invalid.length > 0) parts.push(`Couldn't recognize: ${invalid.join(', ')}.`);
-                if (overCap > 0) parts.push(`Skipped ${overCap} — workspace limit is 20 structures.`);
+                if (overCap > 0) parts.push(`Skipped ${overCap} — workspace limit is ${this.maxProteins} structures.`);
                 if (parts.length === 0) parts.push('Nothing to add — paste at least one ID.');
                 batchFeedback.innerText = parts.join(' ');
 
@@ -473,6 +500,8 @@ export class WorkspaceTab {
             if (!file) return;
 
             this.isUploading = true;
+            uploadBtn.disabled = true;
+            uploadFeedback.classList.remove('hidden');
             uploadFeedback.innerText = `Uploading ${file.name}...`;
             try {
                 await this.onUploadStructure(file);
@@ -481,7 +510,13 @@ export class WorkspaceTab {
                 uploadFeedback.innerText = err.message || `Upload of ${file.name} failed.`;
             } finally {
                 this.isUploading = false;
+                uploadBtn.disabled = false;
             }
+        });
+
+        this.element.querySelector('#screen-reference-select')?.addEventListener('change', () => {
+            const resBox = this.element?.querySelector('#screen-results');
+            if (resBox) resBox.innerHTML = '';
         });
 
         const screenRunBtn = this.element.querySelector('#screen-run-btn');
@@ -500,9 +535,12 @@ export class WorkspaceTab {
         });
 
         predictBtn.addEventListener('click', async () => {
-            const sequence = predictInput.value.trim().toUpperCase().replace(/\s+/g, '');
-            if (sequence.length < 10) {
-                predictFeedback.innerText = 'A sequence of at least 10 residues is required.';
+            const rawLines = predictInput.value.trim().split(/\r?\n/).filter(l => !l.trim().startsWith('>'));
+            const sequence = rawLines.join('').trim().toUpperCase().replace(/[^A-Z]/g, (ch) => (/\s/.test(ch) ? '' : ch));
+            if (sequence.length < 10 || sequence.length > 300 || !/^[A-Z]+$/.test(sequence)) {
+                predictFeedback.innerText = sequence.length > 300
+                    ? `Sequence has ${sequence.length} residues — ESMFold limit is 300 residues.`
+                    : 'Enter 10–300 standard amino-acid letters (FASTA headers skipped automatically).';
                 return;
             }
 
@@ -540,10 +578,12 @@ export class WorkspaceTab {
     _syncExperienceModeVisibility() {
         if (!this.element) return;
         const isExplorer = getExperienceMode() === 'explorer';
-        const hideDisclosures = isExplorer || this.selectedPDBs.length === 0;
-        ['#workspace-parameters-disclosure', '#workspace-qc-disclosure', '#workspace-screen-disclosure'].forEach(sel => {
+        const hideAll = isExplorer || this.selectedPDBs.length === 0;
+        const paramsEl = this.element.querySelector('#workspace-parameters-disclosure');
+        if (paramsEl) paramsEl.classList.toggle('hidden', isExplorer || this.selectedPDBs.length < 2);
+        ['#workspace-qc-disclosure', '#workspace-screen-disclosure'].forEach(sel => {
             const el = this.element.querySelector(sel);
-            if (el) el.classList.toggle('hidden', hideDisclosures);
+            if (el) el.classList.toggle('hidden', hideAll);
         });
     }
 
@@ -645,6 +685,8 @@ export class WorkspaceTab {
         slot.innerHTML = '';
         slot.appendChild(this.discoveryPanel.render());
         void this.discoveryPanel.runFor(pdbId);
+        slot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        slot.querySelector('#discovery-panel-close-btn')?.focus?.();
     }
 
     // Reopens a Discover run loaded from the Dashboard/History tab - hands
@@ -709,6 +751,15 @@ export class WorkspaceTab {
         const runBtn = this.element.querySelector('#workspace-run-btn');
         if (runBtn) runBtn.classList.toggle('hidden', this.selectedPDBs.length < 2);
 
+        const qcSummary = this.element.querySelector('#workspace-qc-summary');
+        const qcKey = this.selectedPDBs.join(',');
+        if (qcSummary && this._lastQcStructuresKey !== qcKey) {
+            this._lastQcStructuresKey = qcKey;
+            qcSummary.innerHTML = '';
+            qcSummary.classList.add('hidden');
+            qcSummary.classList.remove('flex');
+        }
+
         const referenceSelect = this.element.querySelector('#screen-reference-select');
         if (referenceSelect) {
             const previous = referenceSelect.value;
@@ -731,6 +782,14 @@ export class WorkspaceTab {
 
         container.innerHTML = "";
         if (this.selectedPDBs.length === 0) {
+            this._renderEmptyShowcase(container);
+            return;
+        }
+
+        this.selectedPDBs.forEach(pid => this._renderPDBCard(pid, container));
+    }
+
+    _renderEmptyShowcase(container) {
             container.innerHTML = `
                 <div id="workspace-showcase-section" class="flex flex-col gap-3 py-2 w-full">
                     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border-subtle">
@@ -808,16 +867,21 @@ export class WorkspaceTab {
                         </span>
                     `;
                     btn.addEventListener('click', () => this.onQuickStart(ex.pdbIds));
-                    quickStartContainer.appendChild(btn);
-                });
-            }
-            return;
-        }
-
-        this.selectedPDBs.forEach(pid => this._renderPDBCard(pid, container));
+            quickStartContainer.appendChild(btn);
+        });
+    }
     }
 
     async runScreen() {
+        const qcSummary = this.element.querySelector('#workspace-qc-summary');
+        const qcKey = this.selectedPDBs.join(',');
+        if (qcSummary && this._lastQcStructuresKey !== qcKey) {
+            this._lastQcStructuresKey = qcKey;
+            qcSummary.innerHTML = '';
+            qcSummary.classList.add('hidden');
+            qcSummary.classList.remove('flex');
+        }
+
         const referenceSelect = this.element.querySelector('#screen-reference-select');
         const targetsInput = this.element.querySelector('#screen-targets-input');
         const runBtn = this.element.querySelector('#screen-run-btn');
@@ -826,7 +890,8 @@ export class WorkspaceTab {
 
         const referenceId = referenceSelect.value;
         const tokens = targetsInput.value.split(/[\s,]+/).map(t => t.trim().toUpperCase()).filter(Boolean);
-        const targetIds = tokens.filter(t => isValidPdbId(t));
+        const rawValid = [...new Set(tokens.filter(t => isValidPdbId(t)))];
+        const targetIds = rawValid.filter(t => t !== referenceId);
         const invalid = tokens.filter(t => !isValidPdbId(t));
 
         if (!referenceId) {
@@ -834,9 +899,13 @@ export class WorkspaceTab {
             return;
         }
         if (targetIds.length === 0) {
-            feedback.innerText = invalid.length > 0
-                ? `Couldn't recognize: ${invalid.join(', ')}.`
-                : 'Paste at least one target PDB ID or accession.';
+            if (rawValid.includes(referenceId)) {
+                feedback.innerText = 'Target list matches only the reference structure — add a different structure to compare.';
+            } else {
+                feedback.innerText = invalid.length > 0
+                    ? `Couldn't recognize: ${invalid.join(', ')}.`
+                    : 'Paste at least one target PDB ID or accession.';
+            }
             return;
         }
 
@@ -855,13 +924,16 @@ export class WorkspaceTab {
     }
 
     renderScreenResults(container, data) {
-        const rows = (data.results || []).map(r => `
+        const list = data.results || [];
+        const rows = list.length > 0
+            ? list.map(r => `
             <tr>
                 <td class="py-1.5 font-mono">${escapeHtml(r.pdb_id)}</td>
                 <td class="py-1.5 text-right font-mono">${r.tm_score != null ? r.tm_score.toFixed(3) : '—'}</td>
                 <td class="py-1.5 text-right font-mono">${r.rmsd != null ? r.rmsd.toFixed(2) : '—'}</td>
             </tr>
-        `).join('');
+        `).join('')
+            : `<tr><td colspan="3" class="py-3 text-center text-secondary">No comparable targets returned.</td></tr>`;
 
         container.innerHTML = `
             <div class="overflow-x-auto mt-1">
@@ -882,11 +954,12 @@ export class WorkspaceTab {
     }
 
     _chainsOptionsHTML(pid, meta) {
-        if (!meta?.chains) return `<option value="A">Chain A</option>`;
+        if (!meta?.chains?.length) return `<option value="A">Chain A</option>`;
         return meta.chains
             .map(c => {
+                const safeId = escapeHtml(c.id);
                 const selectedAttr = (this.chainSelections[pid] === c.id) ? "selected" : "";
-                return `<option value="${c.id}" ${selectedAttr}>Chain ${c.id} (${c.residue_count} residues)</option>`;
+                return `<option value="${safeId}" ${selectedAttr}>Chain ${safeId} (${escapeHtml(c.residue_count)} residues)</option>`;
             })
             .join('');
     }
@@ -907,7 +980,9 @@ export class WorkspaceTab {
 
     _collectMetaParts(meta) {
         if (!meta) return [];
-        const parts = [meta.method, meta.resolution, meta.organism].filter(v => v && v !== 'N/A');
+        const parts = [meta.method, meta.resolution, meta.organism]
+            .filter(v => v && v !== 'N/A')
+            .map(v => escapeHtml(v));
         if (meta.source === 'upload' && meta.original_filename) {
             parts.push(escapeHtml(meta.original_filename));
         }
@@ -963,19 +1038,20 @@ export class WorkspaceTab {
         const metaParts = this._collectMetaParts(meta);
         const technicalDetailsHTML = this._buildTechnicalDetailsHTML(pid, meta);
 
+        const safePid = escapeHtml(pid);
         div.innerHTML = `
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                    <span class="font-headline-sm text-body-md font-bold text-primary font-mono">${pid}</span>
-                    <span class="px-1.5 py-0.5 rounded-md bg-surface border border-border-subtle font-mono text-[10px] text-secondary uppercase source-badge">${sourceLabel}</span>
-                    <select class="bg-surface border border-border rounded-md px-2 py-1 text-body-sm text-secondary focus:outline-none focus:border-accent font-mono chain-select" data-pdb="${pid}">
+                    <span class="font-headline-sm text-body-md font-bold text-primary font-mono">${safePid}</span>
+                    <span class="px-1.5 py-0.5 rounded-md bg-surface border border-border-subtle font-mono text-[10px] text-secondary uppercase source-badge">${escapeHtml(sourceLabel)}</span>
+                    <select class="bg-surface border border-border rounded-md px-2 py-1 text-body-sm text-secondary focus:outline-none focus:border-accent font-mono chain-select" data-pdb="${safePid}" aria-label="Select chain for ${safePid}">
                         ${chainsOptionsHTML}
                     </select>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" class="preview-3d-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${pid}" title="Preview ${pid} individually in the 3D viewer"><span class="material-symbols-outlined text-[14px]">deployed_code</span><span>View 3D</span></button>
-                    <button class="discover-structure-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${pid}" title="Identify fold & function via Foldseek"><span class="material-symbols-outlined text-[14px]">travel_explore</span><span>What is this?</span></button>
-                    <button class="text-error hover:text-red-400 p-1 rounded-md hover:bg-surface transition-colors remove-pdb-btn" data-pdb="${pid}" aria-label="Remove structure ${pid}">
+                    <button type="button" class="preview-3d-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${safePid}" title="Preview ${safePid} individually in the 3D viewer"><span class="material-symbols-outlined text-[14px]">deployed_code</span><span>View 3D</span></button>
+                    <button class="discover-structure-btn inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-accent px-2 py-1 rounded-md hover:bg-surface transition-colors whitespace-nowrap" data-pdb="${safePid}" title="Identify fold & function via Foldseek"><span class="material-symbols-outlined text-[14px]">travel_explore</span><span>What is this?</span></button>
+                    <button class="text-error hover:text-red-400 p-1 rounded-md hover:bg-surface transition-colors remove-pdb-btn" data-pdb="${safePid}" aria-label="Remove structure ${safePid}">
                         <span class="material-symbols-outlined text-[18px]">delete</span>
                     </button>
                 </div>
@@ -1018,11 +1094,11 @@ export class WorkspaceTab {
         if (!cached) return 'No wwPDB validation report available';
 
         const parts = [];
-        if (cached.clashscore) {
-            parts.push(`Clashscore ${cached.clashscore.value.toFixed(1)} (archive percentile ${Math.round(cached.clashscore.percentile_archive)})`);
+        if (cached.clashscore?.value != null) {
+            parts.push(`Clashscore ${cached.clashscore.value.toFixed(1)} (archive percentile ${Math.round(cached.clashscore.percentile_archive ?? 0)})`);
         }
-        if (cached.percent_rama_outliers) {
-            parts.push(`Rama outliers ${cached.percent_rama_outliers.value.toFixed(1)}% (archive percentile ${Math.round(cached.percent_rama_outliers.percentile_archive)})`);
+        if (cached.percent_rama_outliers?.value != null) {
+            parts.push(`Rama outliers ${cached.percent_rama_outliers.value.toFixed(1)}% (archive percentile ${Math.round(cached.percent_rama_outliers.percentile_archive ?? 0)})`);
         }
         return parts.length > 0 ? parts.join(' · ') : 'No wwPDB validation report available';
     }
@@ -1224,7 +1300,8 @@ export class WorkspaceTab {
     }
 
     setAligning(isAligning) {
-        const runBtn = this.element.querySelector('#workspace-run-btn');
+        this.isAligning = Boolean(isAligning);
+        const runBtn = this.element?.querySelector('#workspace-run-btn');
         if (!runBtn) return;
         if (isAligning) {
             runBtn.disabled = true;

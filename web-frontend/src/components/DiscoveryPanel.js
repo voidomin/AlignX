@@ -8,6 +8,7 @@ const SOURCE_LABELS = {
     alphafold: 'AlphaFold',
     swissmodel: 'SWISS-MODEL',
     esmfold: 'ESMFold',
+    upload: 'Uploaded',
 };
 
 const DETAIL_LEVELS = [
@@ -48,6 +49,8 @@ const DATABASE_OPTIONS = [
 export class DiscoveryPanel {
     element = null;
     isRunning = false;
+    statusText = null;
+    _activeRunToken = 0;
     detailLevel = 'student';
     results = null;
     pdbId = null;
@@ -154,7 +157,10 @@ export class DiscoveryPanel {
         });
         this.updateDbSummary();
 
-        if (this.results) {
+        if (this.isRunning) {
+            this.setRunning(true);
+            this.setStatus(this.statusText || 'Searching Foldseek structural databases...');
+        } else if (this.results) {
             this.syncDbCheckboxes(this.results.databases_searched);
             this.renderResults();
         }
@@ -162,7 +168,9 @@ export class DiscoveryPanel {
     }
 
     setStatus(text) {
-        const el = this.element.querySelector('#discover-status');
+        this.statusText = text || null;
+        const el = this.element?.querySelector('#discover-status');
+        if (!el) return;
         if (text) {
             this.element.querySelector('#discover-status-text').textContent = text;
             el.classList.remove('hidden');
@@ -172,7 +180,8 @@ export class DiscoveryPanel {
     }
 
     setError(text) {
-        const el = this.element.querySelector('#discover-error');
+        const el = this.element?.querySelector('#discover-error');
+        if (!el) return;
         if (text) {
             el.textContent = text;
             el.classList.remove('hidden');
@@ -183,7 +192,7 @@ export class DiscoveryPanel {
 
     setRunning(isRunning) {
         this.isRunning = isRunning;
-        const btn = this.element.querySelector('#discover-rerun-btn');
+        const btn = this.element?.querySelector('#discover-rerun-btn');
         if (btn) btn.disabled = isRunning;
     }
 
@@ -238,19 +247,26 @@ export class DiscoveryPanel {
             return;
         }
 
+        const runToken = ++this._activeRunToken;
         this.setError(null);
         this.setRunning(true);
-        this.element.querySelector('#discover-results').innerHTML = '';
+        if (this.element) {
+            this.element.querySelector('#discover-results').innerHTML = '';
+        }
         this.setStatus(this.statusMessageForJob('queued'));
 
         try {
-            const webhookUrl = this.element.querySelector('#discover-webhook-url')?.value.trim();
+            const webhookUrl = this.element?.querySelector('#discover-webhook-url')?.value.trim();
             const submission = webhookUrl
                 ? await submitDiscoveryJob(pdbId, Array.from(this.selectedDatabases), webhookUrl)
                 : await submitDiscoveryJob(pdbId, Array.from(this.selectedDatabases));
+            if (runToken !== this._activeRunToken) return;
             const job = await pollJobUntilDone(submission.job_id, {
-                onTick: (j) => this.setStatus(this.statusMessageForJob(j.status)),
+                onTick: (j) => {
+                    if (runToken === this._activeRunToken) this.setStatus(this.statusMessageForJob(j.status));
+                },
             });
+            if (runToken !== this._activeRunToken) return;
             if (job.status === 'failed') {
                 throw new Error(job.error || 'Discovery pipeline failed.');
             }
@@ -258,11 +274,14 @@ export class DiscoveryPanel {
             this.setStatus(null);
             this.renderResults();
         } catch (err) {
+            if (runToken !== this._activeRunToken) return;
             console.error('Discovery run failed:', err);
             this.setError(err.message);
             this.setStatus(null);
         } finally {
-            this.setRunning(false);
+            if (runToken === this._activeRunToken) {
+                this.setRunning(false);
+            }
         }
     }
 
@@ -271,14 +290,11 @@ export class DiscoveryPanel {
         if (this.results) this.renderResults();
     }
 
-    // Reopens a Discover run loaded from the Dashboard/History tab. Unlike
-    // Compare runs, there's no result directory/RMSD matrix to reload -
-    // the full result was stashed in history metadata at save time, so
-    // this just hands it back to the same rendering path a fresh run uses.
     loadSavedResults(results) {
         this.results = results;
         this.pdbId = results ? results.pdb_id : null;
-        this.detailLevel = 'student';
+        const modeToDetail = { explorer: 'public', student: 'student', researcher: 'researcher' };
+        this.detailLevel = modeToDetail[getExperienceMode()] || 'student';
         if (this.element) {
             if (results) this.element.querySelector('#discovery-panel-pdbid').textContent = results.pdb_id;
             if (results) this.syncDbCheckboxes(results.databases_searched);
@@ -377,6 +393,9 @@ export class DiscoveryPanel {
     renderBodyInto(container, r, ann) {
         if (!ann || ann.annotated_neighbor_count === 0) {
             this.renderEmptyAnnotationsInto(container, r);
+            if (this.detailLevel === 'researcher' && r.hits?.length) {
+                this.renderHitTableInto(container, r.hits);
+            }
             return;
         }
         if (this.detailLevel === 'researcher') {
@@ -499,7 +518,7 @@ export class DiscoveryPanel {
         wrapper.className = "flex flex-col gap-4";
 
         const statsGrid = document.createElement('div');
-        statsGrid.className = "grid grid-cols-4 gap-4";
+        statsGrid.className = "grid grid-cols-2 sm:grid-cols-4 gap-4";
         statsGrid.innerHTML = `
             <div class="stat-row"><span class="stat-key">Total hits</span><span class="stat-value"></span></div>
             <div class="stat-row"><span class="stat-key">Candidates examined</span><span class="stat-value"></span></div>
@@ -514,7 +533,7 @@ export class DiscoveryPanel {
         wrapper.appendChild(statsGrid);
 
         const statsGrid2 = document.createElement('div');
-        statsGrid2.className = "grid grid-cols-3 gap-4";
+        statsGrid2.className = "grid grid-cols-1 sm:grid-cols-3 gap-4";
         statsGrid2.innerHTML = `
             <div class="stat-row"><span class="stat-key">With STRING interactions</span><span class="stat-value"></span></div>
             <div class="stat-row"><span class="stat-key">With Reactome pathways</span><span class="stat-value"></span></div>
@@ -618,8 +637,12 @@ export class DiscoveryPanel {
         `;
 
         const tbody = table.querySelector('tbody');
+        const parseEval = (val) => {
+            const parsed = Number.parseFloat(val);
+            return Number.isFinite(parsed) ? parsed : 1e9;
+        };
         const sortedHits = [...hits]
-            .sort((a, b) => (Number.parseFloat(a.eval) || 1e9) - (Number.parseFloat(b.eval) || 1e9))
+            .sort((a, b) => parseEval(a.eval) - parseEval(b.eval))
             .slice(0, 20);
 
         sortedHits.forEach(h => {

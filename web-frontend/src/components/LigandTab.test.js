@@ -141,7 +141,7 @@ describe('LigandTab', () => {
         const row = tab.element.querySelector('#candidate-pockets-table-body tr');
         row.click();
 
-        expect(onResidueSelected).toHaveBeenCalledWith(0, 'A', 45, 45);
+        expect(onResidueSelected).toHaveBeenCalledWith(0, 'A', 45, null);
     });
 
     it('clicking a prankweb pocket row triggers onResidueSelected for the first lining residue', () => {
@@ -156,7 +156,7 @@ describe('LigandTab', () => {
         const row = tab.element.querySelector('#prankweb-pockets-table-body tr');
         row.click();
 
-        expect(onResidueSelected).toHaveBeenCalledWith(0, 'A', 104, 104);
+        expect(onResidueSelected).toHaveBeenCalledWith(0, 'A', 104, null);
     });
 
     it('clicking a contact row passes aligned_resi (the raw->aligned residue remap) to onResidueSelected', async () => {

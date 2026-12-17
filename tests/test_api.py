@@ -4750,3 +4750,76 @@ def test_structure_file_ensure_downloaded_returns_404_when_download_fails():
         response = client.get("/api/structure-file?pdb_id=9ZZZ&ensure_downloaded=true")
 
     assert response.status_code == 404
+
+
+def test_structure_file_download_flag_sets_attachment_header(tmp_path):
+    pdb_file = tmp_path / "4rlt.pdb"
+    pdb_file.write_text("HEADER TEST\n")
+    with patch("src.backend.api._find_structure_pdb_path", return_value=pdb_file):
+        response = client.get("/api/structure-file?pdb_id=4RLT&download=true")
+
+    assert response.status_code == 200
+    assert (
+        response.headers.get("content-disposition") == 'attachment; filename="4rlt.pdb"'
+    )
+
+
+def test_submit_alignment_job_enforces_max_proteins():
+    old_max = api_module.config["core"]["max_proteins"]
+    api_module.config["core"]["max_proteins"] = 2
+    try:
+        response = client.post(
+            "/api/jobs/align", json={"pdb_ids": ["4RLT", "3UG9", "1EMA"]}
+        )
+        assert response.status_code == 400
+        assert "maximum allowed" in response.json()["detail"]
+    finally:
+        api_module.config["core"]["max_proteins"] = old_max
+
+
+def test_submit_discovery_job_accepts_uploaded_structure_when_present(tmp_path):
+    uploaded_file = tmp_path / "upload-deadbeef.pdb"
+    uploaded_file.write_text(
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n"
+    )
+    with patch(
+        "src.backend.api._find_structure_pdb_path", return_value=uploaded_file
+    ), patch(
+        "src.backend.api._spawn_background_task",
+        side_effect=lambda coro: coro.close(),
+    ):
+        response = client.post("/api/jobs/discover", json={"pdb_id": "UPLOAD-DEADBEEF"})
+
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    api_module.discovery_jobs.pop(job_id, None)
+
+
+def test_get_wildtype_residue_letter_reads_mmcif_file(tmp_path):
+    cif_file = tmp_path / "af-test.cif"
+    cif_file.write_text("""data_test
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.pdbx_formal_charge
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 C CA . LYS A 1 6 ? 1.0 2.0 3.0 1.0 95.0 ? 6 LYS A CA 1
+""")
+    assert api_module._get_wildtype_residue_letter(cif_file, "A", 6) == "K"

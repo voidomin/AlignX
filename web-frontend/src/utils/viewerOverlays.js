@@ -12,7 +12,7 @@ const COLOR_LEGEND_INFO = {
     secondary: { label: 'Secondary Structure', gradient: 'linear-gradient(90deg,#FF0080,#FFC800,#FFFFFF)', low: 'Helix', high: 'Sheet / Loop' },
     spectrum: { label: 'Sequence Rainbow (N→C)', gradient: 'linear-gradient(90deg,#3B82F6,#22C55E,#EAB308,#EF4444)', low: 'Start (N)', high: 'End (C)' },
     element: { label: 'Chemical Elements (CPK)', gradient: 'linear-gradient(90deg,#9CA3AF,#3B82F6,#EF4444,#EAB308)', low: 'C / N', high: 'O / S' },
-    hydrophobicity: { label: 'Water-Loving vs Water-Shy', gradient: 'linear-gradient(90deg,#38BDF8,#94A3B8,#F59E0B)', low: 'Water-Loving', high: 'Greasy Core' },
+    hydrophobicity: { label: 'Water-Loving vs Water-Shy', gradient: 'linear-gradient(90deg,#06B6D4 0%,#06B6D4 48%,#EAB308 52%,#EAB308 100%)', low: 'Water-Loving', high: 'Greasy Core' },
     charge: { label: 'Electric Charge', gradient: 'linear-gradient(90deg,#EF4444,#94A3B8,#3B82F6)', low: 'Negative (−)', high: 'Positive (+)' },
     bfactor: { label: 'Atomic Motion (B-factor)', gradient: 'linear-gradient(90deg,#3B82F6,#F8FAFC,#EF4444)', low: 'Rigid', high: 'Wiggly' },
     confidence: { label: 'AI Confidence (pLDDT)', gradient: 'linear-gradient(90deg,#EF4444,#EAB308,#22C55E,#3B82F6)', low: 'Uncertain', high: 'Very Sure' },
@@ -184,13 +184,16 @@ export function renderResidueInspectorCard(container, { atom, pdbId, isPlddt, on
                 <div id="inspect-clinvar-line" class="text-[10px] text-muted mt-1 font-mono"></div>
             `;
 
+            const clinvarEl = verdictEl.querySelector('#inspect-clinvar-line');
             if (!result.sameResidue && pdbId && atom.chain && typeof atom.resi === 'number' && onFetchClinvar) {
-                void _enrichClinvarLine(verdictEl.querySelector('#inspect-clinvar-line'), {
+                void _enrichClinvarLine(clinvarEl, {
                     pdbId,
                     atom,
                     mutant,
                     onFetchClinvar,
                 });
+            } else if (clinvarEl && !result.sameResidue) {
+                clinvarEl.textContent = 'Biophysical property simulation (no chain-linked ClinVar record).';
             }
         });
     });

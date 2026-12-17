@@ -80,6 +80,9 @@ export class Viewer3D {
     showHetatms = true;
     showWaters = false;
     fastBackboneMode = false;
+    _autoFastBackbone = false;
+    _loadToken = 0;
+    _loadAbortController = null;
     canvasBg = '#050608';
     hudHidden = false;
     isOrthographic = false;
@@ -136,10 +139,10 @@ export class Viewer3D {
                         <details id="viewer-style-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Representation Style" aria-label="Representation Style">
                                 <span class="material-symbols-outlined text-[15px]">view_in_ar</span>
-                                <span class="font-label-sm text-[11px]">Style</span>
+                                <span class="font-label-sm text-[11px]" id="viewer-style-label">Style</span>
                                 <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
+                            <div class="absolute left-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[145px]">
                                 ${STYLE_OPTIONS.map(o => `
                                     <button data-style="${o.key}" class="viewer-style-option text-left px-2 py-1 rounded-sm font-label-sm text-label-sm text-secondary hover:text-primary hover:bg-surface-raised transition-colors">${o.label}</button>
                                 `).join('')}
@@ -148,10 +151,10 @@ export class Viewer3D {
                         <details id="viewer-colorscheme-picker" class="group relative">
                             <summary class="px-2 py-1 rounded-md hover:bg-surface-raised text-secondary hover:text-primary transition-colors cursor-pointer select-none flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden" title="Color Scheme" aria-label="Color Scheme">
                                 <span class="material-symbols-outlined text-[15px]">palette</span>
-                                <span class="font-label-sm text-[11px]">Color</span>
+                                <span class="font-label-sm text-[11px]" id="viewer-color-label">Color</span>
                                 <span class="material-symbols-outlined text-[13px] group-open:rotate-180 transition-transform">expand_more</span>
                             </summary>
-                            <div class="absolute right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[235px] max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto">
+                            <div class="absolute left-0 lg:left-auto lg:right-0 top-full mt-1 z-50 bg-surface border border-border rounded-md shadow-panel p-1 flex flex-col gap-0.5 min-w-[235px] max-w-[calc(100vw-2rem)] max-h-[65vh] overflow-y-auto">
                                 ${(() => {
                                     let lastGroup = null;
                                     return COLOR_SCHEME_OPTIONS.map(o => {
@@ -334,7 +337,7 @@ export class Viewer3D {
                 <div id="viewer-canvas-3dmol" class="w-full h-full absolute inset-0 z-0"></div>
 
                 <!-- Loading indicator for single or superimposed 3D loads -->
-                <div id="viewer-loading-overlay" class="hidden absolute inset-0 z-20 items-center justify-center bg-bg/70 backdrop-blur-xs pointer-events-none">
+                <div id="viewer-loading-overlay" role="status" aria-live="polite" class="hidden absolute inset-0 z-20 items-center justify-center bg-bg/70 backdrop-blur-xs pointer-events-none">
                     <div class="px-4 py-2.5 rounded-lg bg-surface border border-border shadow-panel flex items-center gap-2 text-body-sm text-primary">
                         <span class="animate-spin material-symbols-outlined text-[18px] text-accent">sync</span>
                         <span id="viewer-loading-text">Loading 3D coordinates…</span>
@@ -342,7 +345,7 @@ export class Viewer3D {
                 </div>
 
                 <!-- Inline error + retry state so failed fetches never leave a blank black void -->
-                <div id="viewer-error-banner" class="hidden absolute inset-x-6 top-1/2 -translate-y-1/2 z-20 p-4 rounded-lg bg-surface border border-error/40 shadow-panel flex-col items-center text-center gap-2">
+                <div id="viewer-error-banner" role="alert" aria-live="assertive" class="hidden absolute inset-x-6 top-1/2 -translate-y-1/2 z-20 p-4 rounded-lg bg-surface border border-error/40 shadow-panel flex-col items-center text-center gap-2">
                     <span class="material-symbols-outlined text-[22px] text-error">error</span>
                     <span id="viewer-error-text" class="font-body-sm text-body-sm text-primary">Failed to load 3D structure.</span>
                     <button type="button" id="viewer-retry-btn" class="btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm">Retry Load</button>
@@ -401,9 +404,10 @@ export class Viewer3D {
             return;
         }
 
-        window.addEventListener('resize', () => {
+        this._onWindowResize = () => {
             if (this.viewer) this.viewer.resize();
-        });
+        };
+        window.addEventListener('resize', this._onWindowResize);
     }
 
     setDefaultStyle(style) {
@@ -449,10 +453,7 @@ export class Viewer3D {
         });
 
         resetViewBtn.addEventListener('click', () => {
-            this._clearInspectLabel();
-            this._hideInspectorOverlay();
-            this.resetCartoonStyles();
-            this.setCameraPreset('center');
+            this.resetView();
         });
 
         this.element.querySelectorAll('.viewer-camera-option').forEach(btn => {
@@ -565,6 +566,10 @@ export class Viewer3D {
     }
 
     destroy() {
+        this._loadAbortController?.abort();
+        if (this._onWindowResize) {
+            window.removeEventListener('resize', this._onWindowResize);
+        }
         if (this._onDocClickClosePickers) {
             document.removeEventListener('click', this._onDocClickClosePickers);
         }
@@ -572,6 +577,13 @@ export class Viewer3D {
             document.removeEventListener('keydown', this._onDocKeyClosePickers);
         }
         this._unsubscribeMode?.();
+    }
+
+    resetView() {
+        this._clearInspectLabel();
+        this._hideInspectorOverlay();
+        this.resetCartoonStyles();
+        this.setCameraPreset('center');
     }
 
     _setupStudioControls() {
@@ -586,6 +598,7 @@ export class Viewer3D {
         });
         el.querySelector('#chk-fast-backbone')?.addEventListener('change', (e) => {
             this.fastBackboneMode = e.target.checked;
+            this._autoFastBackbone = false;
             this.resetCartoonStyles();
         });
         el.querySelector('#select-surface-type')?.addEventListener('change', (e) => {
@@ -611,8 +624,9 @@ export class Viewer3D {
             if (pct === 0) {
                 this.viewer.setSlab?.(-500, 500);
             } else {
-                const near = -60 + (pct * 0.75);
-                this.viewer.setSlab?.(near, 500);
+                const span = this._getModelHalfSpan();
+                const near = -span + ((pct / 100) * span * 1.35);
+                this.viewer.setSlab?.(near, Math.max(500, span * 4));
             }
             this.viewer.render();
         });
@@ -684,7 +698,27 @@ export class Viewer3D {
         }
         toggleSurfaceBtn?.classList.toggle('bg-surface-raised', this.isSurfaceVisible);
         toggleSurfaceBtn?.classList.toggle('text-primary', this.isSurfaceVisible);
+        toggleSurfaceBtn?.setAttribute('aria-pressed', String(this.isSurfaceVisible));
         this.viewer.render();
+    }
+
+    _getModelHalfSpan() {
+        const model = this.viewer?.getModel?.();
+        const atoms = model?.selectedAtoms?.({}) || [];
+        let minX = Infinity, maxX = -Infinity;
+        let minY = Infinity, maxY = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+        for (const a of atoms) {
+            if (typeof a.x !== 'number') continue;
+            minX = Math.min(minX, a.x);
+            maxX = Math.max(maxX, a.x);
+            minY = Math.min(minY, a.y);
+            maxY = Math.max(maxY, a.y);
+            minZ = Math.min(minZ, a.z);
+            maxZ = Math.max(maxZ, a.z);
+        }
+        if (!Number.isFinite(minX)) return 50;
+        return Math.max(15, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.55);
     }
 
     _rebuildSurface() {
@@ -714,6 +748,11 @@ export class Viewer3D {
             btn.classList.toggle('bg-surface-raised', active);
             btn.classList.toggle('text-primary', active);
         });
+        const labelEl = this.element?.querySelector('#viewer-style-label');
+        const activeOpt = STYLE_OPTIONS.find(o => o.key === this.currentStyle);
+        if (labelEl && activeOpt) {
+            labelEl.textContent = this.structures.length > 0 ? activeOpt.label : 'Style';
+        }
     }
 
     _updateColorSchemePopoverUI() {
@@ -729,6 +768,13 @@ export class Viewer3D {
             btn.classList.toggle('bg-surface-raised', active);
             btn.classList.toggle('text-primary', active);
         });
+        const colorEl = this.element?.querySelector('#viewer-color-label');
+        const activeScheme = COLOR_SCHEME_OPTIONS.find(o => o.key === this.currentColorScheme);
+        if (colorEl && activeScheme) {
+            colorEl.textContent = this.structures.length > 0 && this.currentColorScheme !== 'chain'
+                ? activeScheme.label.split(' ')[0]
+                : 'Color';
+        }
         this._refreshColorLegend();
     }
 
@@ -749,90 +795,100 @@ export class Viewer3D {
         this.resetCartoonStyles();
     }
 
+    _effectiveChainFor(structure) {
+        if (structure.sourceChain && structure.sourceChain !== '?') return structure.sourceChain;
+        if (!this.currentRunId && this.singleModelChains.length > 0) return this.singleModelChains[0];
+        return undefined;
+    }
+
+    _scoreCacheKey(structure) {
+        const chain = this._effectiveChainFor(structure) || 'ALL';
+        return `${structure.pdbId}:${chain}`;
+    }
+
     async setColorScheme(scheme) {
         this.currentColorScheme = scheme;
+        const schemeToken = (this._colorSchemeToken = (this._colorSchemeToken || 0) + 1);
+        const structSnapshot = this.structures.map(s => s.pdbId).join(',');
         this._updateColorSchemePopoverUI();
-        if (scheme === 'missense') {
-            await this.loadMissenseScores();
-            if (this.currentColorScheme !== 'missense') return;
-        }
-        if (scheme === 'domain') {
-            await this.loadDomainColors();
-            if (this.currentColorScheme !== 'domain') return;
-        }
-        if (scheme === 'disorder') {
-            await this.loadDisorderScores();
-            if (this.currentColorScheme !== 'disorder') return;
-        }
-        if (scheme === 'flexibility') {
-            await this.loadFlexibilityScores();
-            if (this.currentColorScheme !== 'flexibility') return;
-        }
-        if (scheme === 'pae-domains') {
-            await this.loadPaeDomainColors();
-            if (this.currentColorScheme !== 'pae-domains') return;
+        const loaders = {
+            missense: () => this.loadMissenseScores(),
+            domain: () => this.loadDomainColors(),
+            disorder: () => this.loadDisorderScores(),
+            flexibility: () => this.loadFlexibilityScores(),
+            'pae-domains': () => this.loadPaeDomainColors(),
+        };
+        if (loaders[scheme]) {
+            await loaders[scheme]();
+            const currentSnapshot = this.structures.map(s => s.pdbId).join(',');
+            if (this._colorSchemeToken !== schemeToken || this.currentColorScheme !== scheme || currentSnapshot !== structSnapshot) {
+                return;
+            }
         }
         this.resetCartoonStyles();
     }
 
     async loadMissenseScores() {
-        const missing = this.structures.filter(s => !(s.pdbId in this.missenseScoresByPdbId));
+        const missing = this.structures.filter(s => !(this._scoreCacheKey(s) in this.missenseScoresByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
+            const key = this._scoreCacheKey(structure);
             try {
-                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const chain = this._effectiveChainFor(structure);
                 const data = await fetchMutationTolerance(structure.pdbId, chain);
-                this.missenseScoresByPdbId[structure.pdbId] = data.tolerance?.per_residue_average || {};
+                this.missenseScoresByPdbId[key] = data.tolerance?.per_residue_average || {};
             } catch (err) {
                 console.error(`Failed to load mutation tolerance for ${structure.pdbId}:`, err);
-                this.missenseScoresByPdbId[structure.pdbId] = {};
+                this.missenseScoresByPdbId[key] = {};
             }
         }));
     }
 
     async loadDomainColors() {
-        const missing = this.structures.filter(s => !(s.pdbId in this.domainColorsByPdbId));
+        const missing = this.structures.filter(s => !(this._scoreCacheKey(s) in this.domainColorsByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
+            const key = this._scoreCacheKey(structure);
             try {
-                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const chain = this._effectiveChainFor(structure);
                 const data = await fetchAnnotations(structure.pdbId, chain);
                 const domains = data.annotation?.domains || [];
                 const colorMap = {};
                 domains.forEach((domain, i) => {
-                    const residues = domain.highlight_chains?.[chain] || Object.values(domain.highlight_chains || {})[0];
+                    const residues = (chain ? domain.highlight_chains?.[chain] : null) || Object.values(domain.highlight_chains || {})[0];
                     (residues || []).forEach(resi => {
                         colorMap[resi] = colorForDomainIndex(i);
                     });
                 });
-                this.domainColorsByPdbId[structure.pdbId] = colorMap;
+                this.domainColorsByPdbId[key] = colorMap;
             } catch (err) {
                 console.error(`Failed to load domain annotation for ${structure.pdbId}:`, err);
-                this.domainColorsByPdbId[structure.pdbId] = {};
+                this.domainColorsByPdbId[key] = {};
             }
         }));
     }
 
     async loadDisorderScores() {
-        const missing = this.structures.filter(s => !(s.pdbId in this.disorderScoresByPdbId));
+        const missing = this.structures.filter(s => !(this._scoreCacheKey(s) in this.disorderScoresByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
+            const key = this._scoreCacheKey(structure);
             try {
-                const chain = structure.sourceChain && structure.sourceChain !== '?' ? structure.sourceChain : undefined;
+                const chain = this._effectiveChainFor(structure);
                 const data = await fetchDisorderPrediction(structure.pdbId, chain);
-                this.disorderScoresByPdbId[structure.pdbId] = data.disorder?.per_residue_score || {};
+                this.disorderScoresByPdbId[key] = data.disorder?.per_residue_score || {};
             } catch (err) {
                 console.error(`Failed to load disorder prediction for ${structure.pdbId}:`, err);
-                this.disorderScoresByPdbId[structure.pdbId] = {};
+                this.disorderScoresByPdbId[key] = {};
             }
         }));
     }
 
     _disorderColorPartFor(structure) {
-        const scores = this.disorderScoresByPdbId[structure.pdbId];
+        const scores = this.disorderScoresByPdbId[this._scoreCacheKey(structure)];
         if (!scores || Object.keys(scores).length === 0) {
             return { color: structure.color };
         }
@@ -845,10 +901,12 @@ export class Viewer3D {
     }
 
     async loadFlexibilityScores() {
-        const missing = this.structures.filter(s => !(s.pdbId in this.flexibilityScoresByPdbId));
+        const flexKeyFor = (s) => `${s.pdbId}:${this.currentRunId || 'single'}`;
+        const missing = this.structures.filter(s => !(flexKeyFor(s) in this.flexibilityScoresByPdbId));
         if (missing.length === 0) return;
 
         await Promise.all(missing.map(async (structure) => {
+            const key = flexKeyFor(structure);
             try {
                 const data = await fetchFlexibility(structure.pdbId, this.currentRunId);
                 const { residue_numbers, flexibility } = data.flexibility || {};
@@ -856,16 +914,17 @@ export class Viewer3D {
                 (residue_numbers || []).forEach((resi, i) => {
                     scores[resi] = flexibility[i];
                 });
-                this.flexibilityScoresByPdbId[structure.pdbId] = scores;
+                this.flexibilityScoresByPdbId[key] = scores;
             } catch (err) {
                 console.error(`Failed to load flexibility prediction for ${structure.pdbId}:`, err);
-                this.flexibilityScoresByPdbId[structure.pdbId] = {};
+                this.flexibilityScoresByPdbId[key] = {};
+                showToast(`Could not compute GNM flexibility for ${structure.pdbId}.`, 'info');
             }
         }));
     }
 
     _flexibilityColorPartFor(structure) {
-        const scores = this.flexibilityScoresByPdbId[structure.pdbId];
+        const scores = this.flexibilityScoresByPdbId[`${structure.pdbId}:${this.currentRunId || 'single'}`];
         if (!scores || Object.keys(scores).length === 0) {
             return { color: structure.color };
         }
@@ -878,7 +937,7 @@ export class Viewer3D {
     }
 
     _domainColorPartFor(structure) {
-        const colors = this.domainColorsByPdbId[structure.pdbId];
+        const colors = this.domainColorsByPdbId[this._scoreCacheKey(structure)];
         if (!colors || Object.keys(colors).length === 0) {
             return { color: structure.color };
         }
@@ -927,6 +986,7 @@ export class Viewer3D {
         const btn = this.element.querySelector('#btn-toggle-spin');
         btn.classList.toggle('bg-surface-raised', this.isSpinning);
         btn.classList.toggle('text-primary', this.isSpinning);
+        btn.setAttribute('aria-pressed', String(this.isSpinning));
     }
 
     _updateMorphButtonUI() {
@@ -935,6 +995,7 @@ export class Viewer3D {
         btn.disabled = !(this.structures.length === 2 && this.currentRunId);
         btn.classList.toggle('bg-surface-raised', this.isMorphing);
         btn.classList.toggle('text-primary', this.isMorphing);
+        btn.setAttribute('aria-pressed', String(this.isMorphing));
     }
 
     _updateDownloadButtonsUI() {
@@ -964,6 +1025,7 @@ export class Viewer3D {
             this._updateMorphButtonUI();
         } catch (err) {
             console.error("Error loading morph animation:", err);
+            showToast(`Could not load morph animation: ${err.message}`, 'error');
         }
     }
 
@@ -985,6 +1047,7 @@ export class Viewer3D {
             this.viewer.clear();
             this.viewer.addModel(pdbData, "pdb");
             this._applyAllLoadedStyles();
+            this._wireClickHandler();
             this.viewer.zoomTo();
             this.viewer.render();
         } catch (err) {
@@ -1090,6 +1153,17 @@ export class Viewer3D {
         }
     }
 
+    _computeRange(values) {
+        let min = Infinity;
+        let max = -Infinity;
+        for (const v of values) {
+            if (typeof v !== 'number' || Number.isNaN(v)) continue;
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        return { min, max };
+    }
+
     _plddtColorPartFor(structure) {
         if (!this._isPlddtStructure(structure.pdbId)) {
             return { color: structure.color };
@@ -1101,9 +1175,10 @@ export class Viewer3D {
         const values = atoms.map(a => a.b).filter(v => typeof v === 'number');
         if (values.length === 0) return { color: structure.color };
 
-        const min = Math.min(...values);
-        const max = Math.max(...values);
-        return { colorscheme: { prop: 'b', gradient: 'roygb', min, max } };
+        const { min, max } = this._computeRange(values);
+        const upper = max <= 1.01 ? 1 : 100;
+        const lower = Math.min(min, 0);
+        return { colorscheme: { prop: 'b', gradient: 'roygb', min: lower, max: Math.max(lower + 0.01, upper) } };
     }
 
     _bfactorColorPartFor(structure) {
@@ -1112,9 +1187,8 @@ export class Viewer3D {
         const atoms = model.selectedAtoms(this._selectorFor(structure));
         const values = atoms.map(a => a.b).filter(v => typeof v === 'number');
         if (values.length === 0) return { color: structure.color };
-        const min = Math.min(...values);
-        const max = Math.max(min + 1, Math.max(...values));
-        return { colorscheme: { prop: 'b', gradient: 'rwb', min, max } };
+        const { min, max } = this._computeRange(values);
+        return { colorscheme: { prop: 'b', gradient: 'rwb', min, max: Math.max(min + 1, max) } };
     }
 
     _missenseColorForScore(score) {
@@ -1128,7 +1202,7 @@ export class Viewer3D {
     }
 
     _missenseColorPartFor(structure) {
-        const scores = this.missenseScoresByPdbId[structure.pdbId];
+        const scores = this.missenseScoresByPdbId[this._scoreCacheKey(structure)];
         if (!scores || Object.keys(scores).length === 0) {
             return { color: structure.color };
         }
@@ -1173,7 +1247,11 @@ export class Viewer3D {
     }
 
     _dimColor(hex, t) {
-        const bg = { r: 0x05, g: 0x06, b: 0x08 };
+        const bgHex = (this.canvasBg || '#050608').replace('#', '');
+        const bgN = Number.parseInt(bgHex, 16);
+        const bg = Number.isNaN(bgN)
+            ? { r: 0x05, g: 0x06, b: 0x08 }
+            : { r: (bgN >> 16) & 0xff, g: (bgN >> 8) & 0xff, b: bgN & 0xff };
         const n = Number.parseInt(hex.replace('#', ''), 16);
         const r = (n >> 16) & 0xff;
         const g = (n >> 8) & 0xff;
@@ -1259,9 +1337,15 @@ export class Viewer3D {
 
         if (this.loadedAtomCount > MEGA_STRUCTURE_ATOM_THRESHOLD && !this.fastBackboneMode) {
             this.fastBackboneMode = true;
+            this._autoFastBackbone = true;
             const chk = this.element?.querySelector('#chk-fast-backbone');
             if (chk) chk.checked = true;
             showToast(`Mega-structure loaded (${this.loadedAtomCount.toLocaleString('en-US')} atoms). Enabled Fast Backbone Trace for smooth 3D rotation.`, 'info');
+        } else if (this.loadedAtomCount <= MEGA_STRUCTURE_ATOM_THRESHOLD && this._autoFastBackbone) {
+            this.fastBackboneMode = false;
+            this._autoFastBackbone = false;
+            const chk = this.element?.querySelector('#chk-fast-backbone');
+            if (chk) chk.checked = false;
         }
     }
 
@@ -1302,34 +1386,51 @@ export class Viewer3D {
                 this.viewer.setStyle(this._selectorFor(s), this._styleFor(s, { opacity }));
             }
         });
+        this._overlayHetatmsAndFallback();
     }
 
     _overlayHetatmsAndFallback() {
         if (!this.viewer || typeof this.viewer.addStyle !== 'function') return;
 
         const model = this.viewer.getModel?.();
-        if (model && typeof model.selectedAtoms === 'function' && this.currentStyle === 'cartoon') {
-            const allAtoms = model.selectedAtoms({}) || [];
-            const backboneAtoms = model.selectedAtoms({ atom: ['CA', 'P', "C4'"] }) || [];
-            if (allAtoms.length > 0 && backboneAtoms.length === 0) {
-                this.viewer.addStyle({}, { stick: { radius: 0.22, colorscheme: 'Jmol' } });
+        if (!model || typeof model.selectedAtoms !== 'function') return;
+
+        const allAtoms = model.selectedAtoms({}) || [];
+        const hasRealAtoms = allAtoms.some(a => a.atom || a.elem || typeof a.x === 'number');
+        if (!hasRealAtoms) return;
+
+        const backboneAtoms = model.selectedAtoms({ atom: ['CA', 'P', "C4'"] }) || [];
+        const hasBackbone = backboneAtoms.length > 0;
+        if (this.currentStyle === 'cartoon' && !hasBackbone) {
+            this.viewer.addStyle({}, { stick: { radius: 0.22, colorscheme: 'Jmol' } });
+        }
+
+        const hetAtoms = model.selectedAtoms({ hetflag: true, not: { resn: 'HOH' } }) || [];
+        if (hetAtoms.length > 0) {
+            if (this.showHetatms || !hasBackbone) {
+                this.viewer.addStyle(
+                    { hetflag: true, not: { resn: 'HOH' } },
+                    { stick: { radius: 0.24, colorscheme: 'Jmol' } }
+                );
+                this.viewer.addStyle(
+                    { hetflag: true, bonds: 0, not: { resn: 'HOH' } },
+                    { sphere: { scale: 0.35, colorscheme: 'Jmol' } }
+                );
+            } else {
+                this.viewer.setStyle({ hetflag: true, not: { resn: 'HOH' } }, {});
             }
         }
 
-        if (this.showHetatms) {
-            this.viewer.addStyle(
-                { hetflag: true, not: { resn: 'HOH' } },
-                { stick: { radius: 0.24, colorscheme: 'Jmol' } }
-            );
-        } else {
-            this.viewer.setStyle({ hetflag: true, not: { resn: 'HOH' } }, {});
-        }
-
-        if (this.showWaters) {
-            this.viewer.addStyle(
-                { resn: 'HOH' },
-                { sphere: { scale: 0.22, color: '#38BDF8', opacity: 0.65 } }
-            );
+        const waterAtoms = model.selectedAtoms({ resn: 'HOH' }) || [];
+        if (waterAtoms.length > 0) {
+            if (this.showWaters) {
+                this.viewer.addStyle(
+                    { resn: 'HOH' },
+                    { sphere: { scale: 0.22, color: '#38BDF8', opacity: 0.65 } }
+                );
+            } else {
+                this.viewer.setStyle({ resn: 'HOH' }, {});
+            }
         }
     }
 
@@ -1446,29 +1547,77 @@ export class Viewer3D {
         return `${mean.toFixed(2)} Å`;
     }
 
+    _detectStructureFormat(text) {
+        const trimmed = (text || '').trimStart();
+        if (trimmed.startsWith('data_')) return 'cif';
+        const firstCodeLine = trimmed.split('\n').find(l => l.trim() && !l.trim().startsWith('#')) || '';
+        if (firstCodeLine.startsWith('data_') || trimmed.includes('_atom_site.')) return 'cif';
+        return 'pdb';
+    }
+
+    _resetTransientViewerState() {
+        this._clearMeasurement();
+        this._clearInspectLabel();
+        this.isSurfaceVisible = false;
+        const surfBtn = this.element?.querySelector('#btn-toggle-surface');
+        surfBtn?.classList.remove('bg-surface-raised', 'text-primary');
+        surfBtn?.setAttribute('aria-pressed', 'false');
+        if (this.isMorphing && this.viewer) {
+            this.viewer.stopAnimate();
+        }
+        this.isMorphing = false;
+        if (this.isSpinning && this.viewer) {
+            this.viewer.spin(false);
+        }
+        this.isSpinning = false;
+        const spinBtn = this.element?.querySelector('#btn-toggle-spin');
+        spinBtn?.classList.remove('bg-surface-raised', 'text-primary');
+        spinBtn?.setAttribute('aria-pressed', 'false');
+    }
+
+    async _syncSchemeAfterLoad() {
+        if (this.currentColorScheme === 'confidence' && !this.hasPlddtStructures()) {
+            this.currentColorScheme = 'chain';
+        }
+        if (this.currentColorScheme === 'pae-domains' && !this.hasAlphaFoldStructures()) {
+            this.currentColorScheme = 'chain';
+        }
+        const asyncSchemes = new Set(['missense', 'domain', 'disorder', 'flexibility', 'pae-domains']);
+        if (asyncSchemes.has(this.currentColorScheme)) {
+            await this.setColorScheme(this.currentColorScheme);
+        }
+    }
+
     async loadSuperposition(runId, pdbIds, chainSelections, rmsdDf) {
         if (!this.viewer) {
             this.init3Dmol();
         }
 
+        const loadToken = ++this._loadToken;
+        this._loadAbortController?.abort();
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        this._loadAbortController = controller;
+
         this._hideErrorBanner();
         this.exitStoryTour(false);
         this._hideInspectorOverlay();
-        this.hiddenKeys.clear();
-        this.currentRunId = runId;
-        this.structures = this._buildStructures(pdbIds, chainSelections);
-        this.rmsdDf = rmsdDf || null;
 
         this.element.querySelector("#ambient-placeholder").style.display = "none";
         this._setLoadingOverlay(true, 'Loading superimposed 3D alignment…');
 
         try {
-            const response = await fetch(getAlignmentPdbUrl(runId));
+            const response = await fetch(getAlignmentPdbUrl(runId), controller ? { signal: controller.signal } : undefined);
             if (!response.ok) {
                 throw new Error(`Failed to fetch alignment PDB (${response.status})`);
             }
             const pdbData = await response.text();
-            if (!this.viewer) return;
+            if (loadToken !== this._loadToken || !this.viewer) return false;
+
+            this._resetTransientViewerState();
+            this.hiddenKeys.clear();
+            this.currentRunId = runId;
+            this.structures = this._buildStructures(pdbIds, chainSelections);
+            this.rmsdDf = rmsdDf || null;
 
             this.viewer.clear();
             this.viewer.addModel(pdbData, "pdb");
@@ -1479,37 +1628,45 @@ export class Viewer3D {
             this.viewer.zoomTo();
             this._initialCameraView = this.viewer.getView?.() || null;
             this.viewer.render();
-            this.isSurfaceVisible = false;
             this._renderHUD();
             this._updateColorSchemePopoverUI();
+            this._updateStylePickerUI();
+            await this._syncSchemeAfterLoad();
+            return true;
         } catch (err) {
+            if (err?.name === 'AbortError' || loadToken !== this._loadToken) return false;
             console.error("Error loading superposition coordinate data:", err);
             this._showErrorBanner(
                 `Could not load superimposed 3D coordinates (${err.message}).`,
                 () => { void this.loadSuperposition(runId, pdbIds, chainSelections, rmsdDf); }
             );
+            return false;
         } finally {
-            this._setLoadingOverlay(false);
+            if (loadToken === this._loadToken) {
+                this._setLoadingOverlay(false);
+            }
         }
     }
 
-    async loadSingleStructure(pdbId, selectedChain = null) {
+    async loadSingleStructure(pdbId, selectedChain = null, { preserveTour = false } = {}) {
         if (!this.viewer) {
             this.init3Dmol();
         }
 
+        const loadToken = ++this._loadToken;
+        this._loadAbortController?.abort();
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        this._loadAbortController = controller;
+
         this._hideErrorBanner();
+        if (!preserveTour) this.exitStoryTour(false);
         this._hideInspectorOverlay();
-        this.hiddenKeys.clear();
-        this.currentRunId = null;
-        this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
-        this.rmsdDf = null;
 
         this.element.querySelector("#ambient-placeholder").style.display = "none";
         this._setLoadingOverlay(true, `Loading ${pdbId} in 3D…`);
 
         try {
-            const response = await fetch(getStructureFileUrl(pdbId, undefined, true));
+            const response = await fetch(getStructureFileUrl(pdbId, undefined, true), controller ? { signal: controller.signal } : undefined);
             if (!response.ok) {
                 throw new Error(`Structure ${pdbId} unavailable (${response.status})`);
             }
@@ -1517,10 +1674,16 @@ export class Viewer3D {
             if (!pdbData?.trim()) {
                 throw new Error(`Empty structure coordinate file returned for ${pdbId}`);
             }
-            if (!this.viewer) return;
+            if (loadToken !== this._loadToken || !this.viewer) return false;
+
+            this._resetTransientViewerState();
+            this.hiddenKeys.clear();
+            this.currentRunId = null;
+            this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
+            this.rmsdDf = null;
 
             this.viewer.clear();
-            const format = pdbData.trimStart().startsWith('data_') ? 'cif' : 'pdb';
+            const format = this._detectStructureFormat(pdbData);
             this.viewer.addModel(pdbData, format);
             this._inspectLoadedModelMetrics();
             this._applyAllLoadedStyles();
@@ -1533,17 +1696,23 @@ export class Viewer3D {
             }
             this._initialCameraView = this.viewer.getView?.() || null;
             this.viewer.render();
-            this.isSurfaceVisible = false;
             this._renderSingleStructureHUD(pdbId);
             this._updateColorSchemePopoverUI();
+            this._updateStylePickerUI();
+            await this._syncSchemeAfterLoad();
+            return true;
         } catch (err) {
+            if (err?.name === 'AbortError' || loadToken !== this._loadToken) return false;
             console.error("Error loading single structure:", err);
             this._showErrorBanner(
                 `Could not render ${pdbId} in 3D (${err.message}).`,
-                () => { void this.loadSingleStructure(pdbId, selectedChain); }
+                () => { void this.loadSingleStructure(pdbId, selectedChain, { preserveTour }); }
             );
+            return false;
         } finally {
-            this._setLoadingOverlay(false);
+            if (loadToken === this._loadToken) {
+                this._setLoadingOverlay(false);
+            }
         }
     }
 
@@ -1557,19 +1726,24 @@ export class Viewer3D {
         }
         this.viewer.render();
         this._renderSingleStructureHUD(this.structures[0].pdbId);
+        void this._syncSchemeAfterLoad();
     }
 
     async playStoryTour(tour) {
         if (!tour?.pdbId) return;
+        const ok = await this.loadSingleStructure(tour.pdbId, null, { preserveTour: true });
+        if (!ok) return;
         this.activeTour = tour;
         this.activeTourStep = 0;
-        await this.loadSingleStructure(tour.pdbId);
         this._applyTourStep(0);
     }
 
     _resolveTourTargetSelection(act) {
         if (act.focusHetatm) {
             const model = this.viewer.getModel?.();
+            const scopedSel = act.chain ? { resn: act.focusHetatm, chain: act.chain } : { resn: act.focusHetatm };
+            const scopedAtoms = model?.selectedAtoms?.(scopedSel) || [];
+            if (scopedAtoms.length > 0) return scopedSel;
             const hetAtoms = model?.selectedAtoms?.({ resn: act.focusHetatm }) || [];
             if (hetAtoms.length > 0) return { resn: act.focusHetatm };
             return act.fallbackResi ? { chain: act.chain, resi: act.fallbackResi } : {};
@@ -2011,13 +2185,14 @@ export class Viewer3D {
         if (btn) {
             btn.classList.toggle('bg-surface-raised', isMeasuring);
             btn.classList.toggle('text-primary', isMeasuring);
+            btn.setAttribute('aria-pressed', String(isMeasuring));
         }
         const badge = this.element?.querySelector('#viewer-mode-badge');
         if (badge) {
             badge.textContent = isMeasuring ? 'Measure: click 2 atoms' : 'Inspect mode';
             badge.className = isMeasuring
-                ? 'px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-tertiary/15 border border-tertiary/40 text-tertiary'
-                : 'px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-surface-raised border border-border-subtle text-secondary';
+                ? 'px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-tertiary/15 border border-tertiary/40 text-tertiary shrink-0'
+                : 'px-2 py-0.5 rounded font-mono text-[10px] uppercase tracking-wider bg-surface-raised border border-border-subtle text-secondary shrink-0';
         }
     }
 

@@ -117,13 +117,13 @@ export function renderRosettaTooltip(termKey, customLabel = '') {
     const labelHtml = customLabel ? `<span class="mr-1">${escapeHtml(customLabel)}</span>` : '';
 
     return `
-        <span class="inline-flex items-center gap-1 group relative cursor-help select-none">
+        <span class="inline-flex items-center gap-1 group/rosetta relative select-none">
             ${labelHtml}
-            <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-surface-raised border border-border-subtle text-secondary group-hover:text-accent transition-colors" title="${safeTitle}: ${safeDetail}">
+            <button type="button" class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium normal-case tracking-normal bg-surface-raised border border-border-subtle text-secondary hover:text-accent focus:outline-none focus:text-accent transition-colors" aria-label="About ${safeTitle}">
                 <span class="material-symbols-outlined text-[13px] mr-0.5 text-accent">lightbulb</span>
                 ${safeBadge}
-            </span>
-            <span class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-surface border border-border shadow-panel text-[12px] leading-relaxed text-primary opacity-0 group-hover:opacity-100 transition-opacity z-50">
+            </button>
+            <span role="tooltip" class="pointer-events-none absolute top-full left-0 mt-2 w-64 max-w-[calc(100vw-2rem)] p-2.5 rounded-lg bg-surface border border-border shadow-panel text-[12px] leading-relaxed normal-case tracking-normal text-left font-normal text-primary opacity-0 group-hover/rosetta:opacity-100 group-focus-within/rosetta:opacity-100 transition-opacity z-50">
                 <span class="font-bold text-accent block mb-1">${safeTitle}</span>
                 <span class="text-secondary block mb-1.5">${safeDetail}</span>
                 <span class="text-[11px] font-mono text-muted block border-t border-border-subtle pt-1">${safeRule}</span>
@@ -170,14 +170,14 @@ export function showGlossaryModal() {
     `).join('');
 
     overlay.innerHTML = `
-        <div class="relative w-full max-w-4xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
+        <div role="dialog" aria-modal="true" aria-labelledby="glossary-modal-title" class="relative w-full max-w-4xl bg-surface border border-border rounded-xl shadow-2xl p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
             <div class="flex items-start justify-between gap-3">
                 <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-lg bg-accent-muted flex items-center justify-center text-accent shrink-0">
                         <span class="material-symbols-outlined text-[22px]">school</span>
                     </div>
                     <div>
-                        <h3 class="font-headline-sm text-headline-sm font-bold text-primary">Student Lab Guide &amp; Rosetta Stone Glossary</h3>
+                        <h3 id="glossary-modal-title" class="font-headline-sm text-headline-sm font-bold text-primary">Student Lab Guide &amp; Rosetta Stone Glossary</h3>
                         <p class="font-body-sm text-body-sm text-secondary">Plain-English guide to structural alignment workflows, metrics, and drug discovery indicators.</p>
                     </div>
                 </div>
@@ -201,6 +201,7 @@ export function showGlossaryModal() {
                 <div id="glossary-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     ${cardsHtml}
                 </div>
+                <div id="glossary-empty-state" class="hidden py-4 text-center font-body-sm text-secondary">No glossary terms match your filter.</div>
             </div>
 
             <div class="flex items-center justify-end pt-2 border-t border-border">
@@ -210,8 +211,20 @@ export function showGlossaryModal() {
     `;
 
     document.body.appendChild(overlay);
+    const previousFocus = document.activeElement;
 
-    const closeModal = () => overlay.remove();
+    const closeModal = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        overlay.remove();
+        previousFocus?.focus?.();
+    };
+    const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeModal();
+        }
+    };
+    document.addEventListener('keydown', onKeyDown);
     overlay.querySelector('#close-glossary-modal-btn')?.addEventListener('click', closeModal);
     overlay.querySelector('#dismiss-glossary-modal-btn')?.addEventListener('click', closeModal);
     overlay.addEventListener('click', (e) => {
@@ -219,13 +232,18 @@ export function showGlossaryModal() {
     });
 
     const searchInput = overlay.querySelector('#glossary-search-input');
+    const emptyEl = overlay.querySelector('#glossary-empty-state');
     searchInput?.addEventListener('input', () => {
         const q = searchInput.value.trim().toLowerCase();
+        let visibleCount = 0;
         overlay.querySelectorAll('.rosetta-glossary-card').forEach(card => {
             const match = !q || card.textContent.toLowerCase().includes(q);
             card.classList.toggle('hidden', !match);
+            if (match) visibleCount += 1;
         });
+        emptyEl?.classList.toggle('hidden', visibleCount > 0);
     });
+    searchInput?.focus();
 
     return overlay;
 }

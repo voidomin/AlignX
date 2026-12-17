@@ -91,5 +91,9 @@ describe('ClustersTab', () => {
 
         await tab.updateResults({ index: ['4RLT', '3UG9'], columns: ['4RLT', '3UG9'], data: [[0, 1.2], [1.2, 0]] }, {});
         expect(tab.element.querySelector('#clusters-guidance-text').textContent).toContain('Add 3 or more structures');
+
+        await tab.updateResults({ index: ['4RLT', '3UG9', '1A0J'], columns: ['4RLT', '3UG9', '1A0J'], data: [[0, 1, 2], [1, 0, 2], [2, 2, 0]] }, {});
+        expect(tab.element.querySelector('#clusters-guidance-text').textContent).toContain('Structures within the chosen RMSD distance cutoff');
+        expect(tab.element.querySelector('#clusters-structure-count-badge').textContent).toContain('3 structures');
     });
 });

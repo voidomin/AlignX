@@ -29,7 +29,7 @@ function ensureToastContainer() {
         container = document.createElement('div');
         container.id = TOAST_CONTAINER_ID;
         container.setAttribute('aria-live', 'polite');
-        container.className = 'fixed bottom-4 right-4 z-[120] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0';
+        container.className = 'fixed bottom-4 left-4 right-4 sm:left-auto z-[120] flex flex-col gap-2 sm:max-w-sm pointer-events-none';
         document.body.appendChild(container);
     }
     return container;
@@ -132,10 +132,20 @@ export function showConfirmDialog({
             : 'btn-primary px-3.5 py-1.5 rounded-md font-label-md text-label-md';
         confirmBtn.textContent = confirmLabel;
 
+        const previousFocus = document.activeElement;
         const finish = (accepted) => {
+            document.removeEventListener('keydown', onKeyDown);
             overlay.remove();
+            previousFocus?.focus?.();
             resolve(accepted);
         };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                finish(false);
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
 
         cancelBtn.addEventListener('click', () => finish(false));
         confirmBtn.addEventListener('click', () => finish(true));
@@ -150,6 +160,10 @@ export function showConfirmDialog({
         dialog.appendChild(actions);
         overlay.appendChild(dialog);
         document.body.appendChild(overlay);
-        confirmBtn.focus();
+        if (danger) {
+            cancelBtn.focus();
+        } else {
+            confirmBtn.focus();
+        }
     });
 }
