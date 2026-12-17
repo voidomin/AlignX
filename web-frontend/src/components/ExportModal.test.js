@@ -171,4 +171,25 @@ describe('ExportModal', () => {
         modal.querySelector('#export-single-hidpi-btn').click();
         expect(onCaptureHiDpiPng).toHaveBeenCalledTimes(1);
     });
+
+    it('closes on Escape key and handles clipboard copy success and fallback warning', async () => {
+        const modal = showExportModal({ runId: null, selectedPDBs: ['1EMA'], onCaptureHiDpiPng: vi.fn() });
+        const copyBtn = modal.querySelector('#copy-methods-btn');
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: vi.fn().mockResolvedValue(undefined) },
+            configurable: true,
+        });
+
+        copyBtn.click();
+        await Promise.resolve();
+        expect(copyBtn.textContent).toBe('Copied!');
+
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+        copyBtn.click();
+        await Promise.resolve();
+        expect(document.getElementById('structscope-toast-container')?.textContent).toContain('Could not copy automatically');
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(document.getElementById('export-studio-modal')).toBeNull();
+    });
 });

@@ -1555,5 +1555,29 @@ describe('Viewer3D', () => {
             v.destroy();
             v.element.remove();
         });
+
+        it('computes half-span bounds, resets transient morph/spin state, and resets unsupported schemes on load', async () => {
+            const v = makeViewer();
+            mockViewer.getModel.mockReturnValue({
+                selectedAtoms: vi.fn(() => [{ x: 0, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }]),
+            });
+            expect(v._getModelHalfSpan()).toBeCloseTo(55, 1);
+
+            v.isSpinning = true;
+            v.isMorphing = true;
+            v.stopAnimate = vi.fn();
+            mockViewer.stopAnimate = vi.fn();
+            v._resetTransientViewerState();
+            expect(v.isSpinning).toBe(false);
+            expect(v.isMorphing).toBe(false);
+
+            v.currentColorScheme = 'confidence';
+            await v._syncSchemeAfterLoad();
+            expect(v.currentColorScheme).toBe('chain');
+
+            v.currentColorScheme = 'pae-domains';
+            await v._syncSchemeAfterLoad();
+            expect(v.currentColorScheme).toBe('chain');
+        });
     });
 });

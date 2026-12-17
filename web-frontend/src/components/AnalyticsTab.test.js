@@ -1705,5 +1705,26 @@ describe('AnalyticsTab', () => {
                 expect(btn.getAttribute('title')).toBeTruthy();
             });
         });
+
+        it('auto-loads annotations on updateResults when annotations subtab is active and guards empty chart payloads', async () => {
+            fetchAnnotations.mockResolvedValue({ annotation: { accession: 'P69905', domains: [{ id: 'IPR1', name: 'Globin', type: 'domain', highlight_chains: { A: [1] } }] } });
+            const tab = makeTab();
+            tab.render();
+            tab.switchSubTab('annotations');
+
+            tab.updateResults('run_auto', null, null, [], [], null, structuresFor(['4HHB'], { '4HHB': 'A' }));
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(fetchAnnotations).toHaveBeenCalledWith('4HHB', 'A');
+            tab.renderPaeHeatmap({ pae: [] });
+            expect(tab.element.querySelector('#pae-plotly').textContent).toContain('No PAE matrix data');
+            tab.renderFlexibilityChart({ residue_numbers: [] });
+            expect(tab.element.querySelector('#flexibility-plotly').textContent).toContain('No flexibility values');
+            tab.renderContactMapHeatmap({ matrix: [] });
+            expect(tab.element.querySelector('#contact-map-plotly').textContent).toContain('No contact map matrix');
+            tab.renderDifferenceDistanceHeatmap({ matrix: [] });
+            expect(tab.element.querySelector('#diff-distance-plotly').textContent).toContain('No difference-distance matrix');
+        });
     });
 });
