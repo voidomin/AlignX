@@ -826,4 +826,23 @@ describe('api.js request-ID validation', () => {
         });
         await expect(fetchStats()).rejects.toThrow('(502)');
     });
+
+    it('threads optional runId/sessionId on submitDdgStabilityJob and omits empty exclude_run_id on fetchComparisonRuns', async () => {
+        const { submitDdgStabilityJob, fetchComparisonRuns } = await import('./api.js');
+
+        mockFetchOnce({ job_id: 'ddg1', status: 'queued' });
+        await submitDdgStabilityJob('4HHB', 'A', 6, 'V', undefined, 'run_9', 'sess_1');
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({
+            pdb_id: '4HHB',
+            chain: 'A',
+            resi: 6,
+            mutant: 'V',
+            run_id: 'run_9',
+            session_id: 'sess_1',
+        });
+
+        mockFetchOnce({ runs: [] });
+        await fetchComparisonRuns('');
+        expect(global.fetch.mock.calls[0][0]).not.toContain('exclude_run_id=');
+    });
 });

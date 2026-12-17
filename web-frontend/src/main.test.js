@@ -5,6 +5,11 @@ vi.mock('./api', async (importOriginal) => {
     return {
         ...actual,
         fetchChains: vi.fn().mockResolvedValue({ chains: { '4RLT': { chains: ['A'], title: 'T', source: 'pdb' }, '3UG9': { chains: ['A'], title: 'T2', source: 'pdb' } } }),
+        uploadStructure: vi.fn(),
+        runAlignment: vi.fn(),
+        pollJobUntilDone: vi.fn(),
+        fetchRun: vi.fn(),
+        predictFromSequence: vi.fn(),
         fetchSequence: vi.fn().mockResolvedValue({ sequences: {}, conservation: [] }),
         fetchLigands: vi.fn().mockResolvedValue({ ligands: [{ ligand_id: 'HEM_A_1', resn: 'HEM' }] }),
         searchStructuresByText: vi.fn().mockResolvedValue({ results: [] }),
@@ -19,6 +24,7 @@ vi.mock('./api', async (importOriginal) => {
     };
 });
 
+import { fetchChains, uploadStructure, runAlignment, pollJobUntilDone, fetchRun, predictFromSequence, fetchLigands } from './api';
 import { App } from './main';
 
 describe('App controller (main.js)', () => {
@@ -165,5 +171,89 @@ describe('App controller (main.js)', () => {
 
         await app.resetWorkspace();
         expect(app.selectedPDBs).toEqual(['4RLT']);
+    });
+
+    it('runs executeAlignment end-to-end and handles pipeline errors', async () => {
+        runAlignment.mockResolvedValue({ job_id: 'job_1' });
+        pollJobUntilDone.mockResolvedValue({
+            status: 'completed',
+            results: {
+                id: 'run_99',
+                stats: { rmsd: 1.1 },
+                rmsd_df: { index: ['4RLT', '3UG9'], data: [[0, 1.1], [1.1, 0]] },
+                rmsf_values: [0.2],
+                insights: [],
+            },
+        });
+        fetchLigands.mockResolvedValue({ ligands: [] });
+
+        const app = new App();
+        app.render(root);
+        app.selectedPDBs = ['4RLT', '3UG9'];
+        app.chainSelections = { '4RLT': 'A', '3UG9': 'A' };
+        app.viewer3D.loadSuperposition = vi.fn().mockResolvedValue(true);
+
+        await app.executeAlignment();
+        expect(app.currentRunId).toBe('run_99');
+        expect(app.activeTab).toBe('sequence');
+
+        pollJobUntilDone.mockResolvedValueOnce({ status: 'failed', error: 'boom' });
+        await app.executeAlignment();
+        expect(document.getElementById('structscope-toast-container')?.textContent).toContain('boom');
+    });
+
+    it('reloads past compare and discover runs and handles fetchRun failures', async () => {
+        const app = new App();
+        app.render(root);
+        app.viewer3D.loadSuperposition = vi.fn().mockResolvedValue(true);
+
+        await app.reloadPastRun({
+            id: 'disc_1',
+            pdb_ids: ['1CRN'],
+            metadata: { run_type: 'discover', results: { pdb_id: '1CRN', hits: [] } },
+        });
+        expect(app.selectedPDBs).toEqual(['1CRN']);
+        expect(app.currentRunId).toBeNull();
+
+        fetchRun.mockRejectedValueOnce(new Error('missing run'));
+        await app.reloadPastRun({ id: 'bad_run' });
+        expect(document.getElementById('structscope-toast-container')?.textContent).toContain('missing run');
+
+        await app.reloadPastRun({
+            id: 'cmp_1',
+            pdb_ids: JSON.stringify(['4RLT', '3UG9']),
+            metadata: { chain_selection: { '4RLT': 'A' }, results: { stats: { rmsd: 0.9 }, rmsd_df: { index: ['4RLT', '3UG9'], data: [[0, 0.9], [0.9, 0]] } } },
+        });
+        expect(app.currentRunId).toBe('cmp_1');
+        expect(app.activeTab).toBe('sequence');
+    });
+
+    it('handles uploadStructure, predictFromSequence, addManyPDBs, loadQuickStart, and confirmed resetWorkspace', async () => {
+        uploadStructure.mockResolvedValue({ chains: { 'UPLOAD-1': { chains: [{ id: 'A' }] } } });
+        predictFromSequence.mockResolvedValue({ chains: { 'PRED-1': { chains: [{ id: 'A' }] } } });
+
+        const app = new App();
+        app.render(root);
+        app.viewer3D.loadSingleStructure = vi.fn().mockResolvedValue(true);
+
+        await app.uploadStructure(new File(['ATOM'], 'test.pdb'));
+        expect(app.selectedPDBs).toContain('UPLOAD-1');
+
+        await app.predictFromSequence('MVHLTPEEKS');
+        expect(app.selectedPDBs).toContain('PRED-1');
+
+        app.maxProteins = 3;
+        const batchRes = await app.addManyPDBs(['1EMA', '1A0J', '2POR']);
+        expect(batchRes.overCap).toBeGreaterThanOrEqual(1);
+
+        await app.loadQuickStart(['4HHB']);
+        expect(app.selectedPDBs).toEqual(['4HHB']);
+
+        fetchChains.mockResolvedValueOnce({ chains: {} });
+        const resetPromise = app.resetWorkspace();
+        await Promise.resolve();
+        document.getElementById('confirm-modal-accept-btn')?.click();
+        await resetPromise;
+        expect(app.selectedPDBs).toEqual([]);
     });
 });
