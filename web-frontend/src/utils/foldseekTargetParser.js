@@ -16,6 +16,48 @@ const CATH_PIPE_RE = /^cath\|[^|]+\|(\d[a-z0-9]{3})([a-z0-9])\d*/i;
 const CATH_BARE_RE = /^(\d[a-z0-9]{3})([a-z])\d{2}$/i;
 const PDB_FILE_RE = /^(\d[a-z0-9]{3})(?:-assembly\d+)?(?:\.(?:cif|pdb)(?:\.gz)?)?(?:[_:-]([a-z0-9]+))?$/i;
 
+function toValidatedHit(pdbId, chain = null) {
+    return isLoadableStructureId(pdbId) ? { pdbId, chain } : null;
+}
+
+function matchAlphaFoldTarget(head) {
+    const match = AF_TARGET_RE.exec(head);
+    return match ? toValidatedHit(match[1].toUpperCase()) : null;
+}
+
+function matchEsmTarget(head) {
+    const match = ESM_TARGET_RE.exec(head);
+    return match ? toValidatedHit(`ESM-${match[1].toUpperCase()}`) : null;
+}
+
+function matchCathPipeTarget(head) {
+    const match = CATH_PIPE_RE.exec(head);
+    if (!match) return null;
+    const chain = match[2] === '0' ? null : match[2].toUpperCase();
+    return toValidatedHit(match[1].toUpperCase(), chain);
+}
+
+function matchCathBareTarget(head) {
+    const match = CATH_BARE_RE.exec(head);
+    return match ? toValidatedHit(match[1].toUpperCase(), match[2].toUpperCase()) : null;
+}
+
+function matchPdbTarget(head) {
+    const match = PDB_FILE_RE.exec(head);
+    if (!match) return null;
+    const rawChain = match[2] || '';
+    const chain = /^[A-Za-z0-9]{1,4}$/.test(rawChain) ? rawChain : null;
+    return toValidatedHit(match[1].toUpperCase(), chain);
+}
+
+const TARGET_MATCHERS = [
+    matchAlphaFoldTarget,
+    matchEsmTarget,
+    matchCathPipeTarget,
+    matchCathBareTarget,
+    matchPdbTarget,
+];
+
 /**
  * Normalizes a Foldseek hit's `target` identifier across `afdb50`,
  * `afdb-swissprot`, `pdb100`, `cath50`, and `mgnify_esm30` into a structure
@@ -30,40 +72,10 @@ export function parseFoldseekTarget(rawTarget) {
     const head = rawTarget.trim().split(/\s+/)[0];
     if (!head) return null;
 
-    const afMatch = AF_TARGET_RE.exec(head);
-    if (afMatch) {
-        const pdbId = afMatch[1].toUpperCase();
-        return isLoadableStructureId(pdbId) ? { pdbId, chain: null } : null;
+    for (const matcher of TARGET_MATCHERS) {
+        const parsed = matcher(head);
+        if (parsed) return parsed;
     }
-
-    const esmMatch = ESM_TARGET_RE.exec(head);
-    if (esmMatch) {
-        const pdbId = `ESM-${esmMatch[1].toUpperCase()}`;
-        return isLoadableStructureId(pdbId) ? { pdbId, chain: null } : null;
-    }
-
-    const cathPipe = CATH_PIPE_RE.exec(head);
-    if (cathPipe) {
-        const pdbId = cathPipe[1].toUpperCase();
-        const chain = cathPipe[2] === '0' ? null : cathPipe[2].toUpperCase();
-        return isLoadableStructureId(pdbId) ? { pdbId, chain } : null;
-    }
-
-    const cathBare = CATH_BARE_RE.exec(head);
-    if (cathBare) {
-        const pdbId = cathBare[1].toUpperCase();
-        const chain = cathBare[2].toUpperCase();
-        return isLoadableStructureId(pdbId) ? { pdbId, chain } : null;
-    }
-
-    const pdbMatch = PDB_FILE_RE.exec(head);
-    if (pdbMatch) {
-        const pdbId = pdbMatch[1].toUpperCase();
-        const rawChain = pdbMatch[2] || null;
-        const chain = rawChain && /^[A-Za-z0-9]{1,4}$/.test(rawChain) ? rawChain : null;
-        return isLoadableStructureId(pdbId) ? { pdbId, chain } : null;
-    }
-
     return null;
 }
 

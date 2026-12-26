@@ -71,17 +71,21 @@ def _parse_int(value: Any) -> int | None:
         return None
 
 
+def _extract_sig_types(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    return [
+        str(item["type"])
+        for item in items
+        if isinstance(item, dict) and item.get("type")
+    ]
+
+
 def _collect_significance_labels(feature: dict[str, Any]) -> list[str]:
-    labels: list[str] = []
-    for item in feature.get("clinicalSignificances") or []:
-        if isinstance(item, dict) and item.get("type"):
-            labels.append(str(item["type"]))
+    labels = _extract_sig_types(feature.get("clinicalSignificances"))
     for assoc in feature.get("association") or []:
-        if not isinstance(assoc, dict):
-            continue
-        for item in assoc.get("clinicalSignificances") or []:
-            if isinstance(item, dict) and item.get("type"):
-                labels.append(str(item["type"]))
+        if isinstance(assoc, dict):
+            labels.extend(_extract_sig_types(assoc.get("clinicalSignificances")))
     return labels
 
 
@@ -232,23 +236,36 @@ def _extract_hgvsp_strings_from_hit(
     return strings
 
 
+def _coerce_dict_list(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, dict)]
+    if isinstance(raw, dict):
+        return [raw]
+    return []
+
+
 def _dbnsfp_mismatches_accession(
     dbnsfp: dict[str, Any], target_accession: str | None
 ) -> bool:
     if not target_accession:
         return False
-    uniprot = dbnsfp.get("uniprot")
-    entries = (
-        uniprot
-        if isinstance(uniprot, list)
-        else ([uniprot] if isinstance(uniprot, dict) else [])
-    )
+    entries = _coerce_dict_list(dbnsfp.get("uniprot"))
     accs = {
-        str(e.get("acc") or "").split("-")[0].upper()
-        for e in entries
-        if isinstance(e, dict) and e.get("acc")
+        str(e.get("acc") or "").split("-")[0].upper() for e in entries if e.get("acc")
     }
     return bool(accs) and target_accession.upper() not in accs
+
+
+def _parse_hgvsp_substitution(hgvsp: str) -> tuple[str, int, str] | None:
+    match = _EMBEDDED_HGVSP_PATTERN.search(hgvsp)
+    if not match:
+        return None
+    wt = _AA_THREE_TO_ONE.get(match.group(1).upper())
+    pos = int(match.group(2))
+    mut = _AA_THREE_TO_ONE.get(match.group(3).upper())
+    if wt and mut and wt != mut:
+        return wt, pos, mut
+    return None
 
 
 def _parse_myvariant_hits(
@@ -258,17 +275,11 @@ def _parse_myvariant_hits(
     for hit in hits:
         if not isinstance(hit, dict):
             continue
-        is_pathogenic = "pathogenic" in json.dumps(hit.get("clinvar") or {}).lower()
-        rank = 2 if is_pathogenic else 1
+        rank = 2 if "pathogenic" in json.dumps(hit.get("clinvar") or {}).lower() else 1
         for hgvsp in _extract_hgvsp_strings_from_hit(hit, target_accession):
-            match = _EMBEDDED_HGVSP_PATTERN.search(hgvsp)
-            if not match:
-                continue
-            wt = _AA_THREE_TO_ONE.get(match.group(1).upper())
-            pos = int(match.group(2))
-            mut = _AA_THREE_TO_ONE.get(match.group(3).upper())
-            if wt and mut and wt != mut:
-                scored.append((rank, wt, pos, mut))
+            parsed = _parse_hgvsp_substitution(hgvsp)
+            if parsed is not None:
+                scored.append((rank, *parsed))
 
     if not scored:
         return None

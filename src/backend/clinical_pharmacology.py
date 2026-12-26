@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import re
+from itertools import islice
 from typing import Any
 from urllib.parse import quote
 
@@ -85,6 +86,25 @@ def _truncate_clean(text: str | None, max_chars: int) -> str | None:
     return f"{cleaned[: max_chars - 1].rstrip()}…"
 
 
+def _round_opt(value: float | None, digits: int) -> float | None:
+    return round(value, digits) if value is not None else None
+
+
+def _collect_lipinski_violations(
+    mw: float | None,
+    xlogp: float | None,
+    hbd: int | None,
+    hba: int | None,
+) -> list[str]:
+    checks = [
+        (mw is not None and mw > 500.0, "MW > 500 Da"),
+        (xlogp is not None and xlogp > 5.0, "XLogP > 5"),
+        (hbd is not None and hbd > 5, "HBD > 5"),
+        (hba is not None and hba > 10, "HBA > 10"),
+    ]
+    return [label for failed, label in checks if failed]
+
+
 def evaluate_admet_rules(raw_props: dict[str, Any]) -> dict[str, Any] | None:
     """
     Computes deterministic medicinal-chemistry drug-likeness rules (Lipinski
@@ -92,37 +112,26 @@ def evaluate_admet_rules(raw_props: dict[str, Any]) -> dict[str, Any] | None:
     passive Blood-Brain Barrier estimate) from real PubChem descriptors.
     """
     mw = _to_float(raw_props.get("MolecularWeight"))
-    xlogp = _to_float(raw_props.get("XLogP"))
     tpsa = _to_float(raw_props.get("TPSA"))
+    if mw is None and tpsa is None:
+        return None
+
+    xlogp = _to_float(raw_props.get("XLogP"))
     hbd = _to_int(raw_props.get("HBondDonorCount"))
     hba = _to_int(raw_props.get("HBondAcceptorCount"))
     rot_bonds = _to_int(raw_props.get("RotatableBondCount"))
     heavy_atoms = _to_int(raw_props.get("HeavyAtomCount"))
 
-    if mw is None and tpsa is None:
-        return None
-
-    violations: list[str] = []
-    if mw is not None and mw > 500.0:
-        violations.append("MW > 500 Da")
-    if xlogp is not None and xlogp > 5.0:
-        violations.append("XLogP > 5")
-    if hbd is not None and hbd > 5:
-        violations.append("HBD > 5")
-    if hba is not None and hba > 10:
-        violations.append("HBA > 10")
-
-    veber_tpsa_ok = tpsa is not None and tpsa <= 140.0
-    veber_rot_ok = rot_bonds is not None and rot_bonds <= 10
-    veber_passes = bool(veber_tpsa_ok and veber_rot_ok)
-
-    bbb_estimate = _estimate_bbb_permeability(mw, xlogp, tpsa)
+    violations = _collect_lipinski_violations(mw, xlogp, hbd, hba)
+    veber_passes = bool(
+        tpsa is not None and tpsa <= 140.0 and rot_bonds is not None and rot_bonds <= 10
+    )
 
     return {
         "cid": raw_props.get("CID"),
-        "molecular_weight": round(mw, 2) if mw is not None else None,
-        "xlogp": round(xlogp, 2) if xlogp is not None else None,
-        "tpsa": round(tpsa, 1) if tpsa is not None else None,
+        "molecular_weight": _round_opt(mw, 2),
+        "xlogp": _round_opt(xlogp, 2),
+        "tpsa": _round_opt(tpsa, 1),
         "hbond_donors": hbd,
         "hbond_acceptors": hba,
         "rotatable_bonds": rot_bonds,
@@ -131,7 +140,7 @@ def evaluate_admet_rules(raw_props: dict[str, Any]) -> dict[str, Any] | None:
         "lipinski_violations": len(violations),
         "lipinski_violation_details": violations,
         "veber_passes": veber_passes,
-        "bbb_permeability": bbb_estimate,
+        "bbb_permeability": _estimate_bbb_permeability(mw, xlogp, tpsa),
     }
 
 
@@ -170,19 +179,61 @@ def _extract_drug_mechanisms(drug_obj: dict[str, Any]) -> list[str]:
         text = row.get("mechanismOfAction")
         if text and text not in seen:
             seen.append(text)
-    return seen[:3]
+            if len(seen) >= 3:
+                break
+    return seen
 
 
 def _extract_drug_diseases(disease_entries: list[dict[str, Any]]) -> list[str]:
     names: list[str] = []
     for item in disease_entries:
         dis = (item or {}).get("disease")
-        if not isinstance(dis, dict):
-            continue
-        name = dis.get("name")
+        name = dis.get("name") if isinstance(dis, dict) else None
         if name and name not in names:
             names.append(name)
-    return names[:4]
+            if len(names) >= 4:
+                break
+    return names
+
+
+def _stage_label(raw_stage: str) -> str:
+    return _STAGE_DISPLAY.get(raw_stage, raw_stage.replace("_", " ").title())
+
+
+def _build_drug_entry(
+    drug: dict[str, Any],
+    drug_id: str,
+    name: str,
+    raw_stage: str,
+    rank: int,
+    diseases: list[str],
+) -> dict[str, Any]:
+    return {
+        "drug_id": drug_id,
+        "name": name.title() if name.isupper() else name,
+        "drug_type": drug.get("drugType") or "Unknown",
+        "stage": _stage_label(raw_stage),
+        "is_approved": rank >= 6,
+        "_rank": rank,
+        "mechanisms": _extract_drug_mechanisms(drug),
+        "indications": diseases,
+        "url": f"https://www.ebi.ac.uk/chembl/compound_report_card/{drug_id}/",
+    }
+
+
+def _merge_drug_entry(
+    existing: dict[str, Any],
+    raw_stage: str,
+    rank: int,
+    diseases: list[str],
+) -> None:
+    if rank > existing["_rank"]:
+        existing["_rank"] = rank
+        existing["stage"] = _stage_label(raw_stage)
+        existing["is_approved"] = rank >= 6
+    for dis_name in diseases:
+        if dis_name not in existing["indications"] and len(existing["indications"]) < 4:
+            existing["indications"].append(dis_name)
 
 
 def _parse_open_targets_candidates(
@@ -203,32 +254,11 @@ def _parse_open_targets_candidates(
 
         existing = by_drug.get(drug_id)
         if existing is None:
-            by_drug[drug_id] = {
-                "drug_id": drug_id,
-                "name": name.title() if name.isupper() else name,
-                "drug_type": drug.get("drugType") or "Unknown",
-                "stage": _STAGE_DISPLAY.get(
-                    raw_stage, raw_stage.replace("_", " ").title()
-                ),
-                "is_approved": rank >= 6,
-                "_rank": rank,
-                "mechanisms": _extract_drug_mechanisms(drug),
-                "indications": diseases,
-                "url": f"https://www.ebi.ac.uk/chembl/compound_report_card/{drug_id}/",
-            }
+            by_drug[drug_id] = _build_drug_entry(
+                drug, drug_id, name, raw_stage, rank, diseases
+            )
         else:
-            if rank > existing["_rank"]:
-                existing["_rank"] = rank
-                existing["stage"] = _STAGE_DISPLAY.get(
-                    raw_stage, raw_stage.replace("_", " ").title()
-                )
-                existing["is_approved"] = rank >= 6
-            for dis_name in diseases:
-                if (
-                    dis_name not in existing["indications"]
-                    and len(existing["indications"]) < 4
-                ):
-                    existing["indications"].append(dis_name)
+            _merge_drug_entry(existing, raw_stage, rank, diseases)
 
     sorted_drugs = sorted(
         by_drug.values(), key=lambda d: (-d["_rank"], d["name"].lower())
@@ -236,7 +266,7 @@ def _parse_open_targets_candidates(
     approved_count = sum(1 for d in sorted_drugs if d["is_approved"])
     for item in sorted_drugs:
         item.pop("_rank", None)
-    return sorted_drugs[:max_items], approved_count
+    return list(islice(sorted_drugs, max_items)), approved_count
 
 
 def _parse_clinical_trial_study(study: dict[str, Any]) -> dict[str, Any] | None:
@@ -261,14 +291,38 @@ def _parse_clinical_trial_study(study: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(iv, dict) and iv.get("name")
     ]
     raw_status = str(status_mod.get("overallStatus") or "UNKNOWN")
+    raw_conditions = cond_mod.get("conditions") or ()
     return {
         "nct_id": nct_id,
         "title": ident.get("briefTitle") or nct_id,
         "status": raw_status.replace("_", " ").title(),
         "phases": phases or ["Not Applicable"],
-        "conditions": (cond_mod.get("conditions") or [])[:3],
-        "interventions": interventions[:3],
+        "conditions": list(islice(raw_conditions, 3)),
+        "interventions": list(islice(interventions, 3)),
         "url": f"https://clinicaltrials.gov/study/{nct_id}",
+    }
+
+
+def _format_openfda_label_record(
+    cleaned_name: str, rec: dict[str, Any]
+) -> dict[str, Any]:
+    openfda_meta = rec.get("openfda") or {}
+    boxed_list = rec.get("boxed_warning") or []
+    indications_list = rec.get("indications_and_usage") or []
+    first_boxed = next(iter(boxed_list), None)
+    first_indication = next(iter(indications_list), None)
+
+    return {
+        "query_name": cleaned_name,
+        "brand_names": list(islice(openfda_meta.get("brand_name") or (), 4)),
+        "generic_names": list(islice(openfda_meta.get("generic_name") or (), 3)),
+        "pharmacologic_class": list(
+            islice(openfda_meta.get("pharm_class_epc") or (), 3)
+        ),
+        "route": list(islice(openfda_meta.get("route") or (), 3)),
+        "has_boxed_warning": bool(boxed_list),
+        "boxed_warning_summary": _truncate_clean(first_boxed, 320),
+        "indications_summary": _truncate_clean(first_indication, 420),
     }
 
 
@@ -505,27 +559,11 @@ class ClinicalPharmacologyService:
                 return None
 
             results = resp.json().get("results") or []
-            if not results:
+            first_rec = next(iter(results), None)
+            if not isinstance(first_rec, dict):
                 return None
-            rec = results[0]
-            openfda_meta = rec.get("openfda") or {}
-            boxed_list = rec.get("boxed_warning") or []
-            indications_list = rec.get("indications_and_usage") or []
 
-            payload = {
-                "query_name": cleaned_name,
-                "brand_names": (openfda_meta.get("brand_name") or [])[:4],
-                "generic_names": (openfda_meta.get("generic_name") or [])[:3],
-                "pharmacologic_class": (openfda_meta.get("pharm_class_epc") or [])[:3],
-                "route": (openfda_meta.get("route") or [])[:3],
-                "has_boxed_warning": len(boxed_list) > 0,
-                "boxed_warning_summary": _truncate_clean(
-                    boxed_list[0] if boxed_list else None, 320
-                ),
-                "indications_summary": _truncate_clean(
-                    indications_list[0] if indications_list else None, 420
-                ),
-            }
+            payload = _format_openfda_label_record(cleaned_name, first_rec)
             self._write_cache(cache_key, "openfda_label", payload)
             return payload
         except Exception as e:

@@ -9,6 +9,7 @@ export class LigandTab {
     _interactionToken = 0;
     _chemToken = 0;
     _prankwebToken = 0;
+    lastPharmacology = null;
 
     constructor(props) {
         this.selectedPDBs = props.selectedPDBs || [];
@@ -25,7 +26,6 @@ export class LigandTab {
         this.availableChains = [];
         this.pocketColorMode = 'default';
         this.lastContacts = [];
-        this.lastPharmacology = null;
         this._unsubscribeMode = onExperienceModeChange(() => {
             this._syncPharmacologyVisibility();
         });

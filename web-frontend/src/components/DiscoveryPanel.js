@@ -426,8 +426,9 @@ export class DiscoveryPanel {
         const icon = document.createElement('span');
         icon.className = 'material-symbols-outlined text-[16px]';
         icon.textContent = 'compare';
+        const matchLabel = topMatches.length > 1 ? `${topMatches.length} Matches` : 'Match';
         btn.appendChild(icon);
-        btn.appendChild(document.createTextNode(`Superimpose Top ${topMatches.length > 1 ? `${topMatches.length} Matches` : 'Match'}`));
+        btn.appendChild(document.createTextNode(`Superimpose Top ${matchLabel}`));
         btn.addEventListener('click', () => {
             btn.disabled = true;
             void this.onSuperimposeTopHits(this.pdbId, topMatches);
