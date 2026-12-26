@@ -1,5 +1,6 @@
 import { submitDiscoveryJob, pollJobUntilDone, getDiscoveryReportUrl, getDiscoveryExportUrl, getDiscoveryCitationsUrl } from '../api';
 import { renderDomainList, renderGoTermList } from '../utils/annotationRenderers';
+import { parseFoldseekTarget, collectComparableFoldseekHits } from '../utils/foldseekTargetParser';
 import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 import { escapeHtml } from '../escapeHtml';
 
@@ -58,6 +59,10 @@ export class DiscoveryPanel {
 
     constructor(props = {}) {
         this.onClose = props.onClose || (() => {});
+        this.onPreviewHit = props.onPreviewHit || null;
+        this.onAddHit = props.onAddHit || null;
+        this.onSuperimposeTopHits = props.onSuperimposeTopHits || null;
+        this.getSelectedPDBs = props.getSelectedPDBs || (() => []);
         const modeToDetail = { explorer: 'public', student: 'student', researcher: 'researcher' };
         this.detailLevel = modeToDetail[getExperienceMode()] || 'student';
         this._unsubscribeMode = onExperienceModeChange((mode) => {
@@ -384,10 +389,64 @@ export class DiscoveryPanel {
         }
 
         const bodyContainer = document.createElement('div');
+        this.renderCompareBridgeInto(wrapper, r.hits);
         this.renderBodyInto(bodyContainer, r, ann);
         wrapper.appendChild(bodyContainer);
 
         container.appendChild(wrapper);
+    }
+
+    renderCompareBridgeInto(container, hits) {
+        if (!this.onSuperimposeTopHits) return;
+        const topMatches = collectComparableFoldseekHits(hits, this.pdbId, 3);
+        if (topMatches.length === 0) return;
+
+        const bar = document.createElement('div');
+        bar.id = 'discover-compare-bridge';
+        bar.className = 'flex flex-wrap items-center justify-between gap-3 p-3 rounded-md bg-surface border border-accent/30';
+
+        const copyWrap = document.createElement('div');
+        copyWrap.className = 'flex flex-col gap-0.5';
+
+        const title = document.createElement('span');
+        title.className = 'font-label-sm text-label-sm text-primary font-semibold';
+        title.textContent = 'Ready to test fold conservation in 3D?';
+
+        const sub = document.createElement('span');
+        sub.className = 'font-body-sm text-[11px] text-secondary';
+        sub.textContent = `Superimpose ${this.pdbId} against ${topMatches.map(m => m.pdbId).join(', ')} with Mustang.`;
+
+        copyWrap.appendChild(title);
+        copyWrap.appendChild(sub);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'discover-superimpose-top-btn';
+        btn.className = 'btn-primary px-3.5 py-1.5 rounded-md font-label-sm text-label-sm inline-flex items-center gap-1.5 shrink-0';
+        const icon = document.createElement('span');
+        icon.className = 'material-symbols-outlined text-[16px]';
+        icon.textContent = 'compare';
+        btn.appendChild(icon);
+        btn.appendChild(document.createTextNode(`Superimpose Top ${topMatches.length > 1 ? `${topMatches.length} Matches` : 'Match'}`));
+        btn.addEventListener('click', () => {
+            btn.disabled = true;
+            void this.onSuperimposeTopHits(this.pdbId, topMatches);
+        });
+
+        bar.appendChild(copyWrap);
+        bar.appendChild(btn);
+        container.appendChild(bar);
+    }
+
+    syncWorkspaceSelection() {
+        if (!this.element) return;
+        const selected = new Set((this.getSelectedPDBs() || []).map(id => String(id).toUpperCase()));
+        this.element.querySelectorAll('.discover-hit-add-btn').forEach(btn => {
+            const pid = btn.dataset.pdbId;
+            const inWs = pid && selected.has(pid);
+            btn.disabled = Boolean(inWs);
+            btn.textContent = inWs ? 'Added' : '+ Add';
+        });
     }
 
     renderBodyInto(container, r, ann) {
@@ -510,6 +569,24 @@ export class DiscoveryPanel {
             wrapper.appendChild(gDiv);
         }
 
+        if (this.results?.hits?.length) {
+            const details = document.createElement('details');
+            details.className = 'group border-t border-border-subtle pt-2';
+            const summary = document.createElement('summary');
+            summary.className = 'cursor-pointer select-none font-label-sm text-label-sm text-secondary hover:text-primary inline-flex items-center gap-1 list-none [&::-webkit-details-marker]:hidden';
+            const chevron = document.createElement('span');
+            chevron.className = 'material-symbols-outlined text-[15px] transition-transform group-open:rotate-90';
+            chevron.textContent = 'chevron_right';
+            summary.appendChild(chevron);
+            summary.appendChild(document.createTextNode('Inspect top structural matches & add to workspace'));
+            const tableWrap = document.createElement('div');
+            tableWrap.className = 'pt-2';
+            this.renderHitTableInto(tableWrap, this.results.hits);
+            details.appendChild(summary);
+            details.appendChild(tableWrap);
+            wrapper.appendChild(details);
+        }
+
         container.appendChild(wrapper);
     }
 
@@ -622,6 +699,7 @@ export class DiscoveryPanel {
         const overflowDiv = document.createElement('div');
         overflowDiv.className = "overflow-x-auto";
 
+        const hasHitActions = Boolean(this.onPreviewHit || this.onAddHit);
         const table = document.createElement('table');
         table.className = "w-full text-left font-body-sm text-[12px]";
         table.innerHTML = `
@@ -631,12 +709,14 @@ export class DiscoveryPanel {
                     <th class="py-1.5 pr-4">Prob</th>
                     <th class="py-1.5 pr-4">E-value</th>
                     <th class="py-1.5 pr-4">Seq ID</th>
+                    ${hasHitActions ? '<th class="py-1.5 text-right">Compare</th>' : ''}
                 </tr>
             </thead>
             <tbody></tbody>
         `;
 
         const tbody = table.querySelector('tbody');
+        const selectedSet = new Set((this.getSelectedPDBs() || []).map(id => String(id).toUpperCase()));
         const parseEval = (val) => {
             const parsed = Number.parseFloat(val);
             return Number.isFinite(parsed) ? parsed : 1e9;
@@ -669,11 +749,60 @@ export class DiscoveryPanel {
             tr.appendChild(tdProb);
             tr.appendChild(tdEval);
             tr.appendChild(tdSeqId);
+            if (hasHitActions) {
+                tr.appendChild(this._buildHitActionCell(h, selectedSet));
+            }
             tbody.appendChild(tr);
         });
 
         overflowDiv.appendChild(table);
         wrapper.appendChild(overflowDiv);
         container.appendChild(wrapper);
+    }
+
+    _buildHitActionCell(hit, selectedSet) {
+        const td = document.createElement('td');
+        td.className = 'py-1.5 text-right whitespace-nowrap';
+        const parsed = parseFoldseekTarget(hit?.target);
+        if (!parsed) {
+            const dash = document.createElement('span');
+            dash.className = 'font-mono text-[10px] text-muted';
+            dash.textContent = '--';
+            td.appendChild(dash);
+            return td;
+        }
+
+        const btnGroup = document.createElement('div');
+        btnGroup.className = 'inline-flex items-center gap-1 justify-end';
+
+        if (this.onPreviewHit) {
+            const previewBtn = document.createElement('button');
+            previewBtn.type = 'button';
+            previewBtn.className = 'discover-hit-preview-btn px-2 py-0.5 rounded border border-border-subtle bg-surface hover:border-accent text-[10px] font-mono text-secondary hover:text-primary transition-colors';
+            previewBtn.textContent = '3D';
+            previewBtn.title = `Preview ${parsed.pdbId} in 3D viewer`;
+            previewBtn.addEventListener('click', () => this.onPreviewHit(parsed.pdbId, parsed.chain));
+            btnGroup.appendChild(previewBtn);
+        }
+
+        if (this.onAddHit) {
+            const inWs = selectedSet.has(parsed.pdbId);
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.dataset.pdbId = parsed.pdbId;
+            addBtn.disabled = inWs;
+            addBtn.className = 'discover-hit-add-btn px-2 py-0.5 rounded border border-border-subtle bg-surface hover:border-accent text-[10px] font-mono text-accent disabled:text-muted disabled:opacity-60 transition-colors';
+            addBtn.textContent = inWs ? 'Added' : '+ Add';
+            addBtn.title = `Add ${parsed.pdbId} to Compare workspace`;
+            addBtn.addEventListener('click', () => {
+                addBtn.disabled = true;
+                addBtn.textContent = 'Added';
+                void this.onAddHit(parsed.pdbId, parsed.chain);
+            });
+            btnGroup.appendChild(addBtn);
+        }
+
+        td.appendChild(btnGroup);
+        return td;
     }
 }

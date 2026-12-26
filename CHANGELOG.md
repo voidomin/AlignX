@@ -2,6 +2,14 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.1.0]
+
+Biotech Drug Discovery, Clinical Trials, ADMET Scorecard, 3D ClinVar Variant Hotspot Map, and One-Click Discover-to-Compare Bridge:
+- **Translational Drug Discovery & Clinical Trials Landscape (`/api/clinical-landscape`)**: integrated Open Targets Platform v4 (`drugAndClinicalCandidates`), ClinicalTrials.gov REST API v2 (`NCT` studies, recruiting statuses, and phases), and openFDA Drug Labels (approved brand names, indications, and crimson `FDA Boxed Warning` safety alerts) directly inside `Analytics → Annotations` with zero mandatory API keys (plus automatic `OPENFDA_API_KEY` / `FDA_API_KEY` rate-limit elevation when configured).
+- **Medicinal Chemistry ADMET & Drug-Likeness Scorecard (`/api/ligand-pharmacology`)**: added live PubChem PUG-REST descriptor evaluation (`MW`, `XLogP`, `TPSA`, H-bond donors/acceptors, rotatable bonds) computing Lipinski Rule-of-5 oral pill-likeness, Veber oral bioavailability, and BOILED-Egg passive Blood-Brain Barrier (`BBB`) permeability estimates inside the `Ligands` inspector, accompanied by new Rosetta Stone plain-English glossary tooltips (`lipinski`, `tpsa`, `bbb`) and collapsible FDA label & trial disclosures.
+- **Whole-Protein 3D Clinical Variant Hotspot Map & Smart `rsID` / HGVS Resolver (`/api/variant-landscape`, `/api/resolve-variant`)**: added EBI Proteins Variation aggregation mapping every documented human Pathogenic, VUS, and Benign variant onto structure coordinates (with a new `Clinical variants (ClinVar)` 3D color mode and pathogenic `CA` sphere markers in `Viewer3D`), plus a smart clinical variant resolver supporting dbSNP `rsID`s (`rs334`), 3-letter HGVS (`p.Glu6Val`), and 1-letter clinical shorthand (`E6V`) with automatic initiator-Met (`-Met1`) mature-peptide offset detection.
+- **One-Click Discover → Compare Superposition Bridge**: added `foldseekTargetParser` normalizing Foldseek hit targets across AlphaFold DB, PDB, CATH, and ESM Atlas, per-row `3D` preview and `+ Add` workspace actions on structural match tables, and a one-click `Superimpose Top Matches` CTA in `DiscoveryPanel` that loads top structural homologs alongside the query and launches Mustang 3D superposition automatically.
+
 ## [4.0.2]
 
 Comprehensive Frontend & Backend Audit Fixes, Dropdown Layering, Header Spacing, and Application Footer:

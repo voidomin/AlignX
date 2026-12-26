@@ -17,6 +17,9 @@ describe('rosettaStone utility', () => {
         expect(ROSETTA_STONE_TERMS.sasa).toBeDefined();
         expect(ROSETTA_STONE_TERMS.bFactor).toBeDefined();
         expect(ROSETTA_STONE_TERMS.shannonEntropy).toBeDefined();
+        expect(ROSETTA_STONE_TERMS.lipinski).toBeDefined();
+        expect(ROSETTA_STONE_TERMS.tpsa).toBeDefined();
+        expect(ROSETTA_STONE_TERMS.bbb).toBeDefined();
         expect(STUDENT_WALKTHROUGH_STEPS).toHaveLength(4);
     });
 
@@ -51,7 +54,7 @@ describe('rosettaStone utility', () => {
     it('showGlossaryModal opens the interactive Student Lab Guide & Rosetta Stone modal and filters cards', () => {
         const modal = showGlossaryModal();
         expect(document.getElementById('rosetta-glossary-modal')).toBe(modal);
-        expect(modal.querySelectorAll('.rosetta-glossary-card')).toHaveLength(10);
+        expect(modal.querySelectorAll('.rosetta-glossary-card')).toHaveLength(13);
 
         const searchInput = modal.querySelector('#glossary-search-input');
         searchInput.value = 'Shannon';

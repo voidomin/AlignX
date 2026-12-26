@@ -845,4 +845,31 @@ describe('api.js request-ID validation', () => {
         await fetchComparisonRuns('');
         expect(global.fetch.mock.calls[0][0]).not.toContain('exclude_run_id=');
     });
+
+    it('calls fetchLigandPharmacology, resolveVariantImpact, fetchVariantLandscape, and fetchClinicalLandscape', async () => {
+        const {
+            fetchLigandPharmacology,
+            resolveVariantImpact,
+            fetchVariantLandscape,
+            fetchClinicalLandscape,
+        } = await import('./api.js');
+
+        mockFetchOnce({ ligand_code: 'IRE', admet: { lipinski_passes: true } });
+        const pharm = await fetchLigandPharmacology('IRE');
+        expect(pharm.admet.lipinski_passes).toBe(true);
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/ligand-pharmacology?ligand_code=IRE');
+
+        mockFetchOnce({ resi: 6, mutant_residue: 'V', resolution_note: 'Resolved rs334' });
+        const resolved = await resolveVariantImpact('4HHB', 'B', ' rs334 ');
+        expect(resolved.resi).toBe(6);
+        expect(global.fetch.mock.calls[0][0]).toContain('query=rs334');
+
+        mockFetchOnce({ variants: { accession: 'P68871' } });
+        await fetchVariantLandscape('4HHB', 'B');
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/variant-landscape?pdb_id=4HHB&chain=B');
+
+        mockFetchOnce({ landscape: { accession: 'P00533' } });
+        await fetchClinicalLandscape('AF-P00533-F1');
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/clinical-landscape?pdb_id=AF-P00533-F1');
+    });
 });

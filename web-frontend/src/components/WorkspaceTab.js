@@ -58,6 +58,8 @@ export class WorkspaceTab {
         this.onRunAlignment = props.onRunAlignment;
         this.onQuickStart = props.onQuickStart;
         this.onPreviewIn3D = props.onPreviewIn3D || null;
+        this.onAddHitWithChain = props.onAddHitWithChain || null;
+        this.onSuperimposeTopHits = props.onSuperimposeTopHits || null;
         this.onSearchByText = props.onSearchByText || null;
         this.onStartStoryTour = props.onStartStoryTour || null;
         this.isSharedView = Boolean(props.isSharedView);
@@ -82,6 +84,10 @@ export class WorkspaceTab {
         this.discoveryPanelVisible = false;
         this.discoveryPanel = new DiscoveryPanel({
             onClose: () => this.hideDiscoveryPanel(),
+            onPreviewHit: this.onPreviewIn3D ? (pdbId, chain) => this.onPreviewIn3D(pdbId, chain) : null,
+            onAddHit: (pdbId, chain) => (this.onAddHitWithChain ? this.onAddHitWithChain(pdbId, chain) : this.onAddPDB?.(pdbId)),
+            onSuperimposeTopHits: this.onSuperimposeTopHits,
+            getSelectedPDBs: () => this.selectedPDBs,
         });
         // wwPDB validation is only meaningful for real, experimentally-
         // solved PDB entries (AlphaFold/SWISS-MODEL/ESMFold have no
@@ -747,6 +753,7 @@ export class WorkspaceTab {
 
         const badge = this.element.querySelector('#workspace-pdb-count-badge');
         badge.innerText = `${this.selectedPDBs.length} Protein${this.selectedPDBs.length !== 1 ? 's' : ''}`;
+        this.discoveryPanel.syncWorkspaceSelection?.();
 
         const runBtn = this.element.querySelector('#workspace-run-btn');
         if (runBtn) runBtn.classList.toggle('hidden', this.selectedPDBs.length < 2);
