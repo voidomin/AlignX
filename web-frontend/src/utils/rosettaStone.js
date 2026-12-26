@@ -74,6 +74,27 @@ export const ROSETTA_STONE_TERMS = {
         summary: 'Measures how strictly evolution preserves each amino acid across related species.',
         detail: 'Calculated from NCBI BLAST homologs: positions that never mutate across hundreds of species (low entropy / high conservation) almost always form the catalytic active site or essential fold core.',
         ruleOfThumb: 'Strictly conserved residues = Essential for biological function'
+    },
+    lipinski: {
+        title: 'Oral Pill-Likeness (Lipinski Rule of 5)',
+        badge: 'Pill Rule',
+        summary: 'Evaluates whether a small molecule is compact and balanced enough to work as an oral pill.',
+        detail: 'Christopher Lipinski showed most orally active medicines keep Molecular Weight ≤ 500 Da, lipophilicity (XLogP) ≤ 5, H-bond donors ≤ 5, and H-bond acceptors ≤ 10 (allowing at most 1 violation).',
+        ruleOfThumb: '0–1 violations: Orally drug-like | ≥ 2 violations: Needs non-oral delivery or optimization'
+    },
+    tpsa: {
+        title: 'Topological Polar Surface Area (TPSA)',
+        badge: 'Cell Crossing',
+        summary: 'Measures the polar surface footprint (in Å²) that governs how easily a drug crosses cell membranes.',
+        detail: 'Veber showed molecules with TPSA ≤ 140 Å² and ≤ 10 rotatable bonds typically achieve good oral intestinal absorption, while TPSA < 79 Å² helps cross into the brain.',
+        ruleOfThumb: '≤ 140 Å²: Good oral absorption | < 79 Å²: CNS / brain candidate'
+    },
+    bbb: {
+        title: 'Blood-Brain Barrier Permeability (BOILED-Egg)',
+        badge: 'Brain Access',
+        summary: 'Estimates passive penetration across the protective blood-brain barrier from TPSA, XLogP, and MW.',
+        detail: 'CNS drugs targeting brain receptors generally need High/Moderate passive BBB permeability, whereas peripheral drugs often prefer Low BBB crossing to avoid neurological side effects.',
+        ruleOfThumb: 'High: TPSA < 79 Å² & XLogP 0.4–6.0 | Low: Stays outside CNS'
     }
 };
 
@@ -195,7 +216,7 @@ export function showGlossaryModal() {
 
             <div class="flex flex-col gap-2.5 pt-2 border-t border-border">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Rosetta Stone Metric Dictionary (10 Core Concepts)</span>
+                    <span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Rosetta Stone Metric Dictionary (13 Core Concepts)</span>
                     <input id="glossary-search-input" type="search" placeholder="Filter terms (e.g. RMSD, TM-score, ClinVar)..." aria-label="Filter glossary terms" class="bg-surface-raised border border-border-subtle rounded-md px-2.5 py-1 font-body-sm text-body-sm text-primary focus:outline-none focus:border-accent w-64" />
                 </div>
                 <div id="glossary-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">

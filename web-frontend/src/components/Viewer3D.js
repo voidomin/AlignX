@@ -8,6 +8,7 @@ import {
     fetchDisorderPrediction,
     fetchFlexibility,
     fetchPaeDomains,
+    fetchVariantLandscape,
 } from '../api';
 import { getResidueHydrophobicityColor, getResidueChargeColor } from '../utils/interactionRenderers';
 import {
@@ -48,6 +49,7 @@ const COLOR_SCHEME_OPTIONS = [
     { key: 'missense', label: 'Mutation tolerance (AlphaMissense)', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
     { key: 'domain', label: 'InterPro domains', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
     { key: 'disorder', label: 'Sequence disorder (MobiDB)', group: 'External annotation', title: 'Requires a resolvable UniProt accession for the structure.' },
+    { key: 'clinical-variants', label: 'Clinical variants (ClinVar)', group: 'External annotation', title: 'Colors documented human clinical variants: Pathogenic (crimson), VUS (amber), Benign (emerald).' },
 ];
 
 const DOMAIN_COLORS = ['#38BDF8', '#F472B6', '#84CC16', '#A78BFA', '#FB7185', '#2DD4BF', '#FBBF24', '#60A5FA'];
@@ -97,6 +99,7 @@ export class Viewer3D {
     disorderScoresByPdbId = {};
     flexibilityScoresByPdbId = {};
     paeDomainColorsByPdbId = {};
+    clinicalVariantTiersByPdbId = {};
 
     interactionMode = 'inspect';
     inspectLabelHandle = null;
@@ -817,6 +820,7 @@ export class Viewer3D {
             disorder: () => this.loadDisorderScores(),
             flexibility: () => this.loadFlexibilityScores(),
             'pae-domains': () => this.loadPaeDomainColors(),
+            'clinical-variants': () => this.loadClinicalVariantColors(),
         };
         if (loaders[scheme]) {
             await loaders[scheme]();
@@ -976,6 +980,43 @@ export class Viewer3D {
         }
         return {
             colorfunc: (atom) => colors[atom.resi] ?? '#4B5563',
+        };
+    }
+
+    async loadClinicalVariantColors() {
+        const missing = this.structures.filter(s => !(this._scoreCacheKey(s) in this.clinicalVariantTiersByPdbId));
+        if (missing.length === 0) return;
+
+        await Promise.all(missing.map(async (structure) => {
+            const key = this._scoreCacheKey(structure);
+            try {
+                const chain = this._effectiveChainFor(structure);
+                const data = await fetchVariantLandscape(structure.pdbId, chain);
+                this.clinicalVariantTiersByPdbId[key] = data.variants?.per_residue || {};
+            } catch (err) {
+                console.error(`Failed to load clinical variants for ${structure.pdbId}:`, err);
+                this.clinicalVariantTiersByPdbId[key] = {};
+            }
+        }));
+    }
+
+    _clinicalVariantsColorPartFor(structure) {
+        const perResidue = this.clinicalVariantTiersByPdbId[this._scoreCacheKey(structure)];
+        if (!perResidue || Object.keys(perResidue).length === 0) {
+            return { color: structure.color };
+        }
+        const tierPalette = {
+            pathogenic: '#EF4444',
+            vus: '#F59E0B',
+            benign: '#10B981',
+            unclassified: '#60A5FA',
+        };
+        return {
+            colorfunc: (atom) => {
+                const entry = perResidue[atom.resi];
+                if (!entry) return '#4B5563';
+                return tierPalette[entry.tier] || '#60A5FA';
+            },
         };
     }
 
@@ -1240,6 +1281,8 @@ export class Viewer3D {
                 return this._flexibilityColorPartFor(structure);
             case 'pae-domains':
                 return this._paeDomainsColorPartFor(structure);
+            case 'clinical-variants':
+                return this._clinicalVariantsColorPartFor(structure);
             case 'chain':
             default:
                 return { color: structure.color };
@@ -1375,6 +1418,7 @@ export class Viewer3D {
             }
 
             this._overlayHetatmsAndFallback();
+            this._overlayClinicalVariantSpheres(isSingleMode);
             return;
         }
 
@@ -1387,6 +1431,25 @@ export class Viewer3D {
             }
         });
         this._overlayHetatmsAndFallback();
+        this._overlayClinicalVariantSpheres(false);
+    }
+
+    _overlayClinicalVariantSpheres(isSingleMode) {
+        if (this.currentColorScheme !== 'clinical-variants' || !this.viewer?.addStyle) return;
+        this.structures.forEach(s => {
+            const perResidue = this.clinicalVariantTiersByPdbId[this._scoreCacheKey(s)] || {};
+            const pathogenicResi = Object.entries(perResidue)
+                .filter(([, entry]) => entry?.tier === 'pathogenic')
+                .map(([resi]) => Number.parseInt(resi, 10))
+                .filter(Number.isFinite);
+            if (pathogenicResi.length === 0) return;
+
+            const chain = isSingleMode ? this._effectiveChainFor(s) : s.mustangChain;
+            const sel = chain
+                ? { chain, resi: pathogenicResi, atom: 'CA' }
+                : { resi: pathogenicResi, atom: 'CA' };
+            this.viewer.addStyle(sel, { sphere: { color: '#EF4444', scale: 0.55, opacity: 0.92 } });
+        });
     }
 
     _overlayHetatmsAndFallback() {
@@ -1582,7 +1645,7 @@ export class Viewer3D {
         if (this.currentColorScheme === 'pae-domains' && !this.hasAlphaFoldStructures()) {
             this.currentColorScheme = 'chain';
         }
-        const asyncSchemes = new Set(['missense', 'domain', 'disorder', 'flexibility', 'pae-domains']);
+        const asyncSchemes = new Set(['missense', 'domain', 'disorder', 'flexibility', 'pae-domains', 'clinical-variants']);
         if (asyncSchemes.has(this.currentColorScheme)) {
             await this.setColorScheme(this.currentColorScheme);
         }
@@ -2222,6 +2285,7 @@ export class Viewer3D {
         this.disorderScoresByPdbId = {};
         this.flexibilityScoresByPdbId = {};
         this.paeDomainColorsByPdbId = {};
+        this.clinicalVariantTiersByPdbId = {};
         this.interactionMode = 'inspect';
         this.isSurfaceVisible = false;
         this.measurePoints = [];

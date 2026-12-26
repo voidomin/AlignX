@@ -516,5 +516,55 @@ describe('DiscoveryPanel', () => {
             expect(disclosure).not.toBeNull();
             expect(disclosure.open).toBe(false);
         });
+
+        it('renders the Discover-to-Compare bridge and per-hit 3D / + Add actions', () => {
+            const onPreviewHit = vi.fn();
+            const onAddHit = vi.fn();
+            const onSuperimposeTopHits = vi.fn();
+            const selected = ['1CRN'];
+            const panel = new DiscoveryPanel({
+                onPreviewHit,
+                onAddHit,
+                onSuperimposeTopHits,
+                getSelectedPDBs: () => selected,
+            });
+            panel.render();
+            panel.pdbId = '1CRN';
+            panel.results = makeAnnotatedResults({
+                hits: [
+                    { target: '1crn_A', prob: 1.0, eval: 0, seqId: 1.0 },
+                    { target: 'AF-P01542-F1-model_v4', prob: 0.99, eval: 1e-18, seqId: 0.95 },
+                    { target: '2fdn_A', prob: 0.88, eval: 1e-9, seqId: 0.42 },
+                    { target: 'GMGC10.001_999', prob: 0.72, eval: 1e-4, seqId: 0.25 },
+                ],
+            });
+            panel.renderResults();
+
+            const bridgeBtn = panel.element.querySelector('#discover-superimpose-top-btn');
+            expect(bridgeBtn).not.toBeNull();
+            bridgeBtn.click();
+            expect(onSuperimposeTopHits).toHaveBeenCalledWith('1CRN', [
+                { pdbId: 'AF-P01542-F1', chain: null },
+                { pdbId: '2FDN', chain: 'A' },
+            ]);
+
+            panel.element.querySelector('[data-level="researcher"]').click();
+            const previewBtns = panel.element.querySelectorAll('.discover-hit-preview-btn');
+            expect(previewBtns.length).toBeGreaterThanOrEqual(2);
+            previewBtns[1].click();
+            expect(onPreviewHit).toHaveBeenCalledWith('AF-P01542-F1', null);
+
+            const addBtn = panel.element.querySelector('.discover-hit-add-btn[data-pdb-id="2FDN"]');
+            expect(addBtn.textContent).toBe('+ Add');
+            addBtn.click();
+            expect(onAddHit).toHaveBeenCalledWith('2FDN', 'A');
+            expect(addBtn.textContent).toBe('Added');
+
+            selected.push('AF-P01542-F1');
+            panel.syncWorkspaceSelection();
+            const afAddBtn = panel.element.querySelector('.discover-hit-add-btn[data-pdb-id="AF-P01542-F1"]');
+            expect(afAddBtn.textContent).toBe('Added');
+            expect(afAddBtn.disabled).toBe(true);
+        });
     });
 });

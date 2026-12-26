@@ -6,6 +6,9 @@ vi.mock('../api.js', () => ({
     fetchContactMap: vi.fn(),
     fetchDifferenceDistance: vi.fn(),
     fetchMutationImpact: vi.fn(),
+    resolveVariantImpact: vi.fn(),
+    fetchVariantLandscape: vi.fn(),
+    fetchClinicalLandscape: vi.fn(),
     fetchPae: vi.fn(),
     fetchFlexibility: vi.fn(),
     submitDdgStabilityJob: vi.fn(),
@@ -13,7 +16,7 @@ vi.mock('../api.js', () => ({
     pollJobUntilDone: vi.fn(),
 }));
 
-import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api.js';
+import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api.js';
 
 function makeTab(overrides = {}) {
     return new AnalyticsTab(overrides);
@@ -1725,6 +1728,70 @@ describe('AnalyticsTab', () => {
             expect(tab.element.querySelector('#contact-map-plotly').textContent).toContain('No contact map matrix');
             tab.renderDifferenceDistanceHeatmap({ matrix: [] });
             expect(tab.element.querySelector('#diff-distance-plotly').textContent).toContain('No difference-distance matrix');
+        });
+
+        it('resolves smart clinical variants (rsID/HGVS), loads ClinVar hotspot map, and loads clinical trials landscape', async () => {
+            const onHighlightResidues = vi.fn();
+            const onColorSchemeRequest = vi.fn();
+            resolveVariantImpact.mockResolvedValue({
+                pdb_id: '4HHB',
+                chain: 'B',
+                resi: 6,
+                accession: 'P68871',
+                uniprot_position: 7,
+                wildtype_residue: 'E',
+                mutant_residue: 'V',
+                resolution_note: 'Resolved rs334 → E7V → 4HHB chain B residue 6.',
+                clinvar: { clinical_significance: 'Pathogenic', review_status: 'reviewed' },
+                highlight_chains: { B: [6] },
+            });
+            fetchVariantLandscape.mockResolvedValue({
+                variants: {
+                    accession: 'P68871',
+                    chain: 'B',
+                    summary: { total_variants: 10, pathogenic_residues: 1, vus_residues: 2, benign_residues: 1, top_diseases: [] },
+                    per_residue: { 6: { tier: 'pathogenic', pathogenic_count: 1, top_variants: [{ label: 'E7V' }] } },
+                    highlight_tiers: { pathogenic: [6], vus: [], benign: [] },
+                },
+            });
+            fetchClinicalLandscape.mockResolvedValue({
+                landscape: {
+                    accession: 'P68871',
+                    gene_symbol: 'HBB',
+                    approved_count: 1,
+                    total_candidates: 2,
+                    drugs: [{ name: 'Voxelotor', stage: 'Approved', is_approved: true, url: 'https://www.ebi.ac.uk/chembl/' }],
+                    clinical_trials: { total_count: 4, studies: [] },
+                },
+            });
+
+            const tab = makeTab({ onHighlightResidues, onColorSchemeRequest });
+            tab.render();
+            tab.updateResults('run_1', null, null, [], [], null, structuresFor(['4HHB'], { '4HHB': 'B' }));
+
+            const smartInput = tab.element.querySelector('#mutation-smart-query-input');
+            smartInput.value = 'rs334';
+            tab.element.querySelector('#mutation-smart-resolve-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(resolveVariantImpact).toHaveBeenCalledWith('4HHB', 'B', 'rs334');
+            expect(tab.element.querySelector('#mutation-resi-input').value).toBe('6');
+            expect(tab.element.querySelector('#mutation-mutant-input').value).toBe('V');
+            expect(tab.element.querySelector('[data-field="variant-resolution-note"]').textContent).toContain('rs334');
+
+            tab.element.querySelector('#variant-landscape-load-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fetchVariantLandscape).toHaveBeenCalledWith('4HHB', 'B');
+            tab.element.querySelector('#variant-color-3d-btn').click();
+            expect(onColorSchemeRequest).toHaveBeenCalledWith('clinical-variants');
+
+            tab.element.querySelector('#clinical-landscape-load-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fetchClinicalLandscape).toHaveBeenCalledWith('4HHB', 'B');
+            expect(tab.element.querySelector('#clinical-landscape-content').textContent).toContain('Voxelotor');
         });
     });
 });

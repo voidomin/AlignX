@@ -322,6 +322,11 @@ export async function fetchLigandInfo(ligandCode) {
     return fetchJson(buildUrl('/api/ligand-info', { ligand_code: ligandCode }), { headers: authHeaders() }, "Ligand info fetch failed");
 }
 
+export async function fetchLigandPharmacology(ligandCode) {
+    ligandCode = assertSafeSegment(ligandCode, 'ligandCode');
+    return fetchJson(buildUrl('/api/ligand-pharmacology', { ligand_code: ligandCode }), { headers: authHeaders() }, "Ligand pharmacology fetch failed");
+}
+
 export async function fetchPockets(pdbId, runId, ensureDownloaded = !runId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     const params = { pdb_id: pdbId };
@@ -507,6 +512,26 @@ export async function fetchMutationImpact(pdbId, chain, resi, mutant) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     chain = assertSafeSegment(chain, 'chain');
     return fetchJson(buildUrl('/api/mutation-impact', { pdb_id: pdbId, chain, resi, mutant }), { headers: authHeaders() }, "Mutation impact fetch failed");
+}
+
+export async function resolveVariantImpact(pdbId, chain, query) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
+    chain = assertSafeSegment(chain, 'chain');
+    return fetchJson(buildUrl('/api/resolve-variant', { pdb_id: pdbId, chain, query: String(query ?? '').trim() }), { headers: authHeaders() }, "Variant resolution failed");
+}
+
+export async function fetchVariantLandscape(pdbId, chain) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
+    const params = { pdb_id: pdbId };
+    if (chain) params.chain = assertSafeSegment(chain, 'chain');
+    return fetchJson(buildUrl('/api/variant-landscape', params), { headers: authHeaders() }, "Variant landscape fetch failed");
+}
+
+export async function fetchClinicalLandscape(pdbId, chain) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
+    const params = { pdb_id: pdbId };
+    if (chain) params.chain = assertSafeSegment(chain, 'chain');
+    return fetchJson(buildUrl('/api/clinical-landscape', params), { headers: authHeaders() }, "Clinical landscape fetch failed");
 }
 
 export async function fetchValidation(pdbId) {

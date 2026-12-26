@@ -4823,3 +4823,133 @@ _atom_site.pdbx_PDB_model_num
 ATOM 1 C CA . LYS A 1 6 ? 1.0 2.0 3.0 1.0 95.0 ? 6 LYS A CA 1
 """)
     assert api_module._get_wildtype_residue_letter(cif_file, "A", 6) == "K"
+
+
+def test_ligand_pharmacology_endpoint_returns_admet_and_fda():
+    with patch(
+        "src.backend.api.ligand_analyzer.fetch_ligand_chemistry",
+        new=AsyncMock(
+            return_value={
+                "name": "Gefitinib",
+                "inchi_key": "XGALLCVXEZPNRQ-UHFFFAOYSA-N",
+            }
+        ),
+    ), patch(
+        "src.backend.api.clinical_pharmacology_service.fetch_ligand_pharmacology",
+        new=AsyncMock(
+            return_value={
+                "admet": {"molecular_weight": 446.9, "lipinski_passes": True},
+                "openfda_label": {"has_boxed_warning": False},
+                "clinical_trials": {"total_count": 3, "studies": []},
+            }
+        ),
+    ):
+        response = client.get("/api/ligand-pharmacology?ligand_code=IRE")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ligand_code"] == "IRE"
+    assert body["admet"]["lipinski_passes"] is True
+
+
+def test_clinical_landscape_endpoint_handles_resolved_and_unresolved_accession():
+    with patch(
+        "src.backend.api.annotation_aggregator._resolve_structure_accession",
+        new=AsyncMock(return_value=None),
+    ):
+        unresolved = client.get("/api/clinical-landscape?pdb_id=ESM-MGYP0012345678")
+    assert unresolved.status_code == 200
+    assert unresolved.json()["landscape"]["accession"] is None
+
+    with patch(
+        "src.backend.api.annotation_aggregator._resolve_structure_accession",
+        new=AsyncMock(return_value="P00533"),
+    ), patch(
+        "src.backend.api.annotation_aggregator.fetch_uniprot_gene_and_sequence",
+        new=AsyncMock(return_value={"gene": "EGFR", "sequence": "MAAAA"}),
+    ), patch(
+        "src.backend.api.clinical_pharmacology_service.fetch_target_clinical_landscape",
+        new=AsyncMock(
+            return_value={
+                "accession": "P00533",
+                "gene_symbol": "EGFR",
+                "approved_count": 5,
+                "drugs": [],
+                "clinical_trials": {"total_count": 10, "studies": []},
+            }
+        ),
+    ):
+        resolved = client.get("/api/clinical-landscape?pdb_id=4RLT&chain=A")
+    assert resolved.status_code == 200
+    assert resolved.json()["landscape"]["approved_count"] == 5
+
+
+def test_variant_landscape_and_resolve_variant_endpoints():
+    with patch(
+        "src.backend.api.variant_landscape_service.aggregate_variant_landscape",
+        new=AsyncMock(
+            return_value={
+                "accession": "P68871",
+                "chain": "B",
+                "summary": {"total_variants": 12, "pathogenic_residues": 2},
+                "per_residue": {"6": {"tier": "pathogenic"}},
+                "highlight_tiers": {"pathogenic": [6], "vus": [], "benign": []},
+            }
+        ),
+    ):
+        resp = client.get("/api/variant-landscape?pdb_id=4HHB&chain=B")
+    assert resp.status_code == 200
+    assert resp.json()["variants"]["summary"]["pathogenic_residues"] == 2
+
+    with patch(
+        "src.backend.api.variant_landscape_service.resolve_variant_query",
+        new=AsyncMock(side_effect=ValueError("Unrecognized variant format")),
+    ):
+        bad = client.get("/api/resolve-variant?pdb_id=4HHB&chain=B&query=bad!!")
+    assert bad.status_code == 400
+
+    with patch(
+        "src.backend.api.variant_landscape_service.resolve_variant_query",
+        new=AsyncMock(side_effect=LookupError("Not crystallized")),
+    ):
+        missing = client.get("/api/resolve-variant?pdb_id=4HHB&chain=B&query=E999V")
+    assert missing.status_code == 404
+
+    with patch(
+        "src.backend.api.variant_landscape_service.resolve_variant_query",
+        new=AsyncMock(
+            return_value={
+                "accession": "P68871",
+                "resi": 6,
+                "uniprot_position": 7,
+                "wildtype_residue": "E",
+                "mutant_residue": "V",
+                "mature_peptide_offset": True,
+                "resolution_note": "Resolved rs334 -> E7V -> 4HHB chain B residue 6.",
+            }
+        ),
+    ), patch(
+        "src.backend.api.get_mutation_impact",
+        new=AsyncMock(
+            return_value={
+                "pdb_id": "4HHB",
+                "chain": "B",
+                "resi": 6,
+                "accession": "P68871",
+                "uniprot_position": 7,
+                "wildtype_residue": "E",
+                "mutant_residue": "V",
+                "clinvar": {
+                    "clinical_significance": "Pathogenic",
+                    "review_status": "reviewed",
+                },
+                "highlight_chains": {"B": [6]},
+            }
+        ),
+    ):
+        ok = client.get("/api/resolve-variant?pdb_id=4HHB&chain=B&query=rs334")
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["resi"] == 6
+    assert body["mature_peptide_offset"] is True
+    assert "rs334" in body["resolution_note"]

@@ -7,12 +7,13 @@ vi.mock('../api.js', () => ({
     fetchChains: vi.fn().mockResolvedValue({ chains: {} }),
     fetchInterface: vi.fn(),
     fetchLigandInfo: vi.fn(),
+    fetchLigandPharmacology: vi.fn().mockResolvedValue(null),
     fetchPockets: vi.fn(),
     submitPrankwebJob: vi.fn(),
     pollJobUntilDone: vi.fn(),
 }));
 
-import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api.js';
+import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api.js';
 
 function makeTab(overrides = {}) {
     return new LigandTab({
@@ -782,6 +783,51 @@ describe('LigandTab', () => {
             const disclosure = tab.element.querySelector('#ligand-interface-disclosure');
             expect(disclosure).not.toBeNull();
             expect(disclosure.open).toBe(false);
+        });
+
+        it('renders the ADMET scorecard and FDA drug label when fetchLigandPharmacology resolves', async () => {
+            fetchInteractions.mockResolvedValue({
+                interactions: { ligand: 'IRE_A_1', interactions: [] },
+            });
+            fetchLigandInfo.mockResolvedValue({
+                ligand_code: 'IRE',
+                chemistry: { name: 'Gefitinib', formula: 'C22 H24 Cl F N4 O3' },
+                pubchem_analogs: [],
+                chembl_bioactivity: [],
+            });
+            fetchLigandPharmacology.mockResolvedValue({
+                admet: {
+                    molecular_weight: 446.9,
+                    xlogp: 4.1,
+                    tpsa: 68.7,
+                    hbond_donors: 1,
+                    hbond_acceptors: 7,
+                    rotatable_bonds: 8,
+                    lipinski_passes: true,
+                    lipinski_violations: 0,
+                    veber_passes: true,
+                    bbb_permeability: 'High',
+                },
+                openfda_label: {
+                    query_name: 'Gefitinib',
+                    brand_names: ['IRESSA'],
+                    has_boxed_warning: false,
+                    indications_summary: 'NSCLC treatment.',
+                },
+                clinical_trials: { total_count: 18, studies: [] },
+            });
+
+            const tab = makeTab();
+            tab.render();
+            tab.updateLigands([{ id: 'IRE_A_1', name: 'IRE', chain: 'A', resi: 1 }], 'run_1');
+            await tab.loadInteractions('IRE_A_1');
+            await Promise.resolve();
+            await Promise.resolve();
+
+            const pharm = tab.element.querySelector('#ligand-pharmacology-info');
+            expect(pharm.classList.contains('hidden')).toBe(false);
+            expect(pharm.textContent).toContain('ADMET & Drug-Likeness Scorecard');
+            expect(pharm.textContent).toContain('446.9');
         });
     });
 });

@@ -1,9 +1,11 @@
-import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api';
+import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api';
 import { renderDomainList, renderGoTermList, renderFeatureList, renderCatalyticSiteList, renderFunctionSummary } from '../utils/annotationRenderers';
+import { renderVariantLandscapeInto, renderClinicalLandscapeInto } from '../utils/pharmacologyRenderers';
 import { createInsightIconSvg } from '../utils/insightIcons';
 import { wireArrowKeyNavigation } from '../utils/tabKeyboardNav';
 import { escapeHtml } from '../escapeHtml';
 import { renderRosettaTooltip } from '../utils/rosettaStone';
+import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 
 // Renders one insight string's markdown-lite **bold** segments as real
 // <strong> DOM nodes, built via createElement/createTextNode rather than
@@ -104,12 +106,18 @@ export class AnalyticsTab {
     annotationsLoading = false;
     _annotationsToken = 0;
     interproscanCache = {};
+    variantLandscapeCache = {};
+    clinicalLandscapeCache = {};
     _mutationBusy = false;
     _ddgBusy = false;
 
     constructor(props = {}) {
         this.onHighlightResidues = props.onHighlightResidues || (() => {});
+        this.onColorSchemeRequest = props.onColorSchemeRequest || null;
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            this._syncBiotechModeVisibility();
+        });
     }
 
     render() {
@@ -359,8 +367,15 @@ export class AnalyticsTab {
                             </span>
                             <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">Deep Dive</span>
                         </summary>
-                        <div class="flex flex-col gap-2 pt-3 pl-5">
-                            <span class="font-body-sm text-body-sm text-secondary">Maps the selected structure's residue to UniProt, then checks ClinVar for a known clinical record and AlphaMissense for a predicted pathogenicity score</span>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <span class="font-body-sm text-body-sm text-secondary">Resolve a clinical variant ID (<span class="font-mono text-primary">rs334</span>, <span class="font-mono text-primary">p.Glu6Val</span>, <span class="font-mono text-primary">E6V</span>) or enter a structure residue &amp; mutant amino acid directly:</span>
+                            <div class="flex items-end gap-2 flex-wrap pb-2 border-b border-border-subtle">
+                                <label class="flex flex-col gap-1 flex-1 min-w-[180px] max-w-[280px]">
+                                    <span class="font-label-sm text-label-sm text-secondary">Clinical Variant / rsID / HGVS</span>
+                                    <input id="mutation-smart-query-input" type="text" placeholder="e.g. rs334, p.Glu6Val, E6V" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-mono" />
+                                </label>
+                                <button id="mutation-smart-resolve-btn" type="button" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Resolve Variant</button>
+                            </div>
                             <div class="flex items-end gap-2 flex-wrap">
                                 <label class="flex flex-col gap-1">
                                     <span class="font-label-sm text-label-sm text-secondary">Residue #</span>
@@ -377,6 +392,40 @@ export class AnalyticsTab {
                             <div id="mutation-ddg-result" class="font-body-sm text-body-sm text-secondary flex flex-col gap-1"></div>
                         </div>
                     </details>
+
+                    <details id="analytics-variant-landscape-disclosure" data-deep-dive-section data-biotech-panel class="group pt-3 border-t border-border-subtle">
+                        <summary class="flex items-center justify-between gap-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                            <span class="flex items-center gap-1.5 font-label-md text-label-md text-secondary group-hover:text-primary uppercase tracking-wider">
+                                <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-90">chevron_right</span>
+                                Clinical variant hotspot map (ClinVar)
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">Biotech</span>
+                        </summary>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="font-body-sm text-body-sm text-secondary">Aggregates all documented human Pathogenic, VUS, and Benign variants across the selected protein and projects them onto 3D coordinates.</span>
+                                <button id="variant-landscape-load-btn" type="button" class="btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm shrink-0">Load Hotspot Map</button>
+                            </div>
+                            <div id="variant-landscape-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
+                        </div>
+                    </details>
+
+                    <details id="analytics-clinical-disclosure" data-deep-dive-section data-biotech-panel class="group pt-3 border-t border-border-subtle">
+                        <summary class="flex items-center justify-between gap-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                            <span class="flex items-center gap-1.5 font-label-md text-label-md text-secondary group-hover:text-primary uppercase tracking-wider">
+                                <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-90">chevron_right</span>
+                                Therapeutic drugs &amp; clinical trials
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">Biotech</span>
+                        </summary>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="font-body-sm text-body-sm text-secondary">Queries Open Targets v4 clinical candidates, openFDA drug labels, and active ClinicalTrials.gov studies for this target.</span>
+                                <button id="clinical-landscape-load-btn" type="button" class="btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm shrink-0">Load Clinical Data</button>
+                            </div>
+                            <div id="clinical-landscape-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
+                        </div>
+                    </details>
                 </div>
             </div>
         `;
@@ -391,8 +440,17 @@ export class AnalyticsTab {
         this.setupDiffNarrativeControls();
         this.setupDisclosureResizeListeners();
         this.syncDeepDiveSections();
+        this._syncBiotechModeVisibility();
         this.renderVisuals();
         return div;
+    }
+
+    _syncBiotechModeVisibility() {
+        if (!this.element) return;
+        const hideBiotech = getExperienceMode() === 'explorer';
+        this.element.querySelectorAll('[data-biotech-panel]').forEach(el => {
+            el.classList.toggle('hidden', hideBiotech);
+        });
     }
 
     setupDisclosureResizeListeners() {
@@ -503,9 +561,23 @@ export class AnalyticsTab {
 
     setupAnnotationsPicker() {
         const select = this.element.querySelector('#annotations-structure-select');
-        select.addEventListener('change', () => this.renderAnnotationsPanel());
+        select.addEventListener('change', () => {
+            this.renderAnnotationsPanel();
+            this._refreshCachedBiotechPanels();
+        });
         this.element.querySelector('#mutation-map-btn').addEventListener('click', () => { void this.loadMutationImpact(); });
         this.element.querySelector('#mutation-ddg-btn').addEventListener('click', () => { void this.loadDdgStability(); });
+        const smartBtn = this.element.querySelector('#mutation-smart-resolve-btn');
+        const smartInput = this.element.querySelector('#mutation-smart-query-input');
+        smartBtn?.addEventListener('click', () => { void this.loadSmartVariantImpact(); });
+        smartInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                void this.loadSmartVariantImpact();
+            }
+        });
+        this.element.querySelector('#variant-landscape-load-btn')?.addEventListener('click', () => { void this.loadVariantLandscape(); });
+        this.element.querySelector('#clinical-landscape-load-btn')?.addEventListener('click', () => { void this.loadClinicalLandscape(); });
     }
 
     switchSubTab(key) {
@@ -576,6 +648,10 @@ export class AnalyticsTab {
         if (mutImpact) mutImpact.innerHTML = '';
         const mutDdg = this.element.querySelector('#mutation-ddg-result');
         if (mutDdg) mutDdg.innerHTML = '';
+        const varContent = this.element.querySelector('#variant-landscape-content');
+        if (varContent) varContent.innerHTML = '';
+        const clinContent = this.element.querySelector('#clinical-landscape-content');
+        if (clinContent) clinContent.innerHTML = '';
     }
 
     updateResults(runId, figures, structuralStats, rmsfValues, insights, qualityMetrics, structures) {
@@ -587,6 +663,8 @@ export class AnalyticsTab {
             this.annotationsCache = {};
             this.annotationsLoadedForKey = null;
             this.interproscanCache = {};
+            this.variantLandscapeCache = {};
+            this.clinicalLandscapeCache = {};
             this.annotationsLoading = false;
             this._annotationsToken += 1;
         }
@@ -841,6 +919,14 @@ export class AnalyticsTab {
         const resultDiv = this.element.querySelector('#mutation-impact-result');
         resultDiv.innerHTML = "";
 
+        if (data.resolution_note) {
+            const noteLine = document.createElement('div');
+            noteLine.dataset.field = 'variant-resolution-note';
+            noteLine.className = 'px-2.5 py-1 rounded bg-accent-muted/40 border border-accent/30 font-mono text-[11px] text-accent';
+            noteLine.textContent = data.resolution_note;
+            resultDiv.appendChild(noteLine);
+        }
+
         const headerRow = document.createElement('div');
         headerRow.className = "flex flex-wrap items-center justify-between gap-2";
 
@@ -956,6 +1042,127 @@ export class AnalyticsTab {
         }
         const direction = ddg >= 0 ? 'stabilizing' : 'destabilizing';
         resultDiv.textContent = `Predicted stability change (DDMut): ${ddg >= 0 ? '+' : ''}${ddg.toFixed(2)} kcal/mol (${direction})`;
+    }
+
+    _selectedAnnotationStructure() {
+        const select = this.element?.querySelector('#annotations-structure-select');
+        const pdbId = select?.value || this.structures[0]?.pdbId;
+        return this.structures.find(s => s.pdbId === pdbId) || null;
+    }
+
+    async loadSmartVariantImpact() {
+        if (this._mutationBusy) return;
+        const resultDiv = this.element.querySelector('#mutation-impact-result');
+        const resolveBtn = this.element.querySelector('#mutation-smart-resolve-btn');
+        const query = (this.element.querySelector('#mutation-smart-query-input')?.value || '').trim();
+        const struct = this._selectedAnnotationStructure();
+
+        if (!struct?.pdbId || !struct?.chain) {
+            resultDiv.textContent = 'Select a structure with a resolved chain first.';
+            return;
+        }
+        if (!query) {
+            resultDiv.textContent = 'Enter a clinical variant such as rs334, p.Glu6Val, or E6V.';
+            return;
+        }
+
+        this._mutationBusy = true;
+        if (resolveBtn) resolveBtn.disabled = true;
+        resultDiv.textContent = `Resolving ${query}…`;
+        try {
+            const data = await resolveVariantImpact(struct.pdbId, struct.chain, query);
+            const resiInput = this.element.querySelector('#mutation-resi-input');
+            const mutInput = this.element.querySelector('#mutation-mutant-input');
+            if (resiInput && data.resi != null) resiInput.value = String(data.resi);
+            if (mutInput && data.mutant_residue) mutInput.value = data.mutant_residue;
+            this.renderMutationImpact(data);
+        } catch (err) {
+            console.error('Failed to resolve variant query:', err);
+            resultDiv.textContent = err?.message || 'Failed to resolve this variant.';
+        } finally {
+            this._mutationBusy = false;
+            if (resolveBtn) resolveBtn.disabled = false;
+        }
+    }
+
+    _refreshCachedBiotechPanels() {
+        const struct = this._selectedAnnotationStructure();
+        const varContainer = this.element?.querySelector('#variant-landscape-content');
+        const clinContainer = this.element?.querySelector('#clinical-landscape-content');
+        if (!struct) return;
+        const cacheKey = `${struct.pdbId}:${struct.chain || ''}`;
+        if (varContainer) {
+            if (this.variantLandscapeCache[cacheKey]) {
+                renderVariantLandscapeInto(varContainer, this.variantLandscapeCache[cacheKey], {
+                    chain: struct.chain,
+                    onHighlightResidues: this.onHighlightResidues,
+                    onColorAllVariants: this.onColorSchemeRequest,
+                });
+            } else {
+                varContainer.innerHTML = '';
+            }
+        }
+        if (clinContainer) {
+            if (this.clinicalLandscapeCache[cacheKey]) {
+                renderClinicalLandscapeInto(clinContainer, this.clinicalLandscapeCache[cacheKey]);
+            } else {
+                clinContainer.innerHTML = '';
+            }
+        }
+    }
+
+    async loadVariantLandscape() {
+        const struct = this._selectedAnnotationStructure();
+        const container = this.element?.querySelector('#variant-landscape-content');
+        const btn = this.element?.querySelector('#variant-landscape-load-btn');
+        if (!container) return;
+        if (!struct?.pdbId) {
+            container.textContent = 'Add a structure in the Workspace tab first.';
+            return;
+        }
+
+        const cacheKey = `${struct.pdbId}:${struct.chain || ''}`;
+        if (btn) btn.disabled = true;
+        container.textContent = 'Loading whole-protein ClinVar variant landscape…';
+        try {
+            const resp = await fetchVariantLandscape(struct.pdbId, struct.chain);
+            this.variantLandscapeCache[cacheKey] = resp.variants;
+            renderVariantLandscapeInto(container, resp.variants, {
+                chain: struct.chain,
+                onHighlightResidues: this.onHighlightResidues,
+                onColorAllVariants: this.onColorSchemeRequest,
+            });
+        } catch (err) {
+            console.error('Failed to load variant landscape:', err);
+            container.textContent = err?.message || 'Failed to load variant landscape.';
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async loadClinicalLandscape() {
+        const struct = this._selectedAnnotationStructure();
+        const container = this.element?.querySelector('#clinical-landscape-content');
+        const btn = this.element?.querySelector('#clinical-landscape-load-btn');
+        if (!container) return;
+        if (!struct?.pdbId) {
+            container.textContent = 'Add a structure in the Workspace tab first.';
+            return;
+        }
+
+        const cacheKey = `${struct.pdbId}:${struct.chain || ''}`;
+        if (btn) btn.disabled = true;
+        container.textContent = 'Querying Open Targets, openFDA, and ClinicalTrials.gov…';
+        try {
+            const resp = await fetchClinicalLandscape(struct.pdbId, struct.chain);
+            this.clinicalLandscapeCache[cacheKey] = resp.landscape;
+            renderClinicalLandscapeInto(container, resp.landscape);
+        } catch (err) {
+            console.error('Failed to load clinical landscape:', err);
+            container.textContent = err?.message || 'Failed to load clinical trials and drug data.';
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     // Real domain/GO-term annotation directly from this structure's own

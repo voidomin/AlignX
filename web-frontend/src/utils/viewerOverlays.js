@@ -21,6 +21,7 @@ const COLOR_LEGEND_INFO = {
     domain: { label: 'Functional Domains (InterPro)', gradient: 'linear-gradient(90deg,#38BDF8,#F472B6,#84CC16,#A78BFA)', low: 'Domain 1', high: 'Domain N' },
     disorder: { label: 'Intrinsic Disorder (MobiDB)', gradient: 'linear-gradient(90deg,#22C55E,#B23A3A)', low: 'Folded', high: 'Unstructured' },
     'pae-domains': { label: 'Rigid AI Blocks (PAE)', gradient: 'linear-gradient(90deg,#38BDF8,#F472B6,#84CC16)', low: 'Block 1', high: 'Block N' },
+    'clinical-variants': { label: 'Clinical Variants (ClinVar)', gradient: 'linear-gradient(90deg,#10B981,#F59E0B,#EF4444)', low: 'Benign', high: 'Pathogenic' },
 };
 
 export function renderColorLegendBar(container, schemeKey, atomCount = 0, residueCount = 0) {

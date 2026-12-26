@@ -11,9 +11,10 @@ vi.mock('../api.js', () => ({
     fetchDisorderPrediction: vi.fn(),
     fetchFlexibility: vi.fn(),
     fetchPaeDomains: vi.fn(),
+    fetchVariantLandscape: vi.fn(),
 }));
 
-import { fetchMutationTolerance, fetchAnnotations, getMorphFramesUrl, fetchDisorderPrediction, fetchFlexibility, fetchPaeDomains } from '../api.js';
+import { fetchMutationTolerance, fetchAnnotations, getMorphFramesUrl, fetchDisorderPrediction, fetchFlexibility, fetchPaeDomains, fetchVariantLandscape } from '../api.js';
 
 function makeMockViewer() {
     return {
@@ -52,6 +53,7 @@ beforeEach(() => {
     fetchDisorderPrediction.mockResolvedValue({ disorder: { accession: null, per_residue_score: {}, consensus_regions: [] } });
     fetchFlexibility.mockResolvedValue({ flexibility: { residue_numbers: [], flexibility: [], b_factor: null } });
     fetchPaeDomains.mockResolvedValue({ domains: [] });
+    fetchVariantLandscape.mockResolvedValue({ variants: { per_residue: {} } });
     window.$3Dmol = {
         createViewer: vi.fn(() => {
             mockViewer = makeMockViewer();
@@ -1578,6 +1580,34 @@ describe('Viewer3D', () => {
             v.currentColorScheme = 'pae-domains';
             await v._syncSchemeAfterLoad();
             expect(v.currentColorScheme).toBe('chain');
+        });
+
+        it('colors residues by ClinVar clinical variant tiers and overlays pathogenic CA spheres', async () => {
+            fetchVariantLandscape.mockResolvedValue({
+                variants: {
+                    per_residue: {
+                        6: { tier: 'pathogenic' },
+                        12: { tier: 'vus' },
+                        18: { tier: 'benign' },
+                    },
+                },
+            });
+            const v = makeViewer();
+            await loadTwoStructures(v);
+            mockViewer.addStyle.mockClear();
+
+            await v.setColorScheme('clinical-variants');
+
+            expect(fetchVariantLandscape).toHaveBeenCalledWith('4RLT', 'A');
+            const part = v._clinicalVariantsColorPartFor(v.structures[0]);
+            expect(part.colorfunc({ resi: 6 })).toBe('#EF4444');
+            expect(part.colorfunc({ resi: 12 })).toBe('#F59E0B');
+            expect(part.colorfunc({ resi: 18 })).toBe('#10B981');
+            expect(part.colorfunc({ resi: 99 })).toBe('#4B5563');
+            expect(mockViewer.addStyle).toHaveBeenCalledWith(
+                { chain: 'A', resi: [6], atom: 'CA' },
+                expect.objectContaining({ sphere: expect.objectContaining({ color: '#EF4444' }) })
+            );
         });
     });
 });

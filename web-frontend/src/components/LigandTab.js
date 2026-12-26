@@ -1,12 +1,15 @@
-import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api';
+import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api';
 import { buildContactRow, render2DInteractionMap, isHydrophobicResidue } from '../utils/interactionRenderers';
+import { renderLigandPharmacologyInto } from '../utils/pharmacologyRenderers';
 import { renderRosettaTooltip } from '../utils/rosettaStone';
+import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 
 export class LigandTab {
     _switchToken = 0;
     _interactionToken = 0;
     _chemToken = 0;
     _prankwebToken = 0;
+    lastPharmacology = null;
 
     constructor(props) {
         this.selectedPDBs = props.selectedPDBs || [];
@@ -23,6 +26,9 @@ export class LigandTab {
         this.availableChains = [];
         this.pocketColorMode = 'default';
         this.lastContacts = [];
+        this._unsubscribeMode = onExperienceModeChange(() => {
+            this._syncPharmacologyVisibility();
+        });
     }
 
     render() {
@@ -80,6 +86,7 @@ export class LigandTab {
                 <div id="ligand-chemistry-info" class="font-body-sm text-[11px] text-secondary hidden"></div>
                 <div id="ligand-analogs-info" class="font-body-sm text-[11px] text-secondary hidden flex-wrap items-baseline gap-1.5"></div>
                 <div id="ligand-bioactivity-info" class="font-body-sm text-[11px] text-secondary hidden flex-col gap-1"></div>
+                <div id="ligand-pharmacology-info" class="hidden flex-col gap-2"></div>
 
                 <div id="ligand-2d-section" class="hidden flex-col gap-2 pt-2 border-t border-border">
                     <div class="flex items-baseline justify-between">
@@ -839,6 +846,13 @@ export class LigandTab {
             bioInfo.classList.remove('flex');
             bioInfo.innerHTML = '';
         }
+        const pharmInfo = this.element.querySelector('#ligand-pharmacology-info');
+        if (pharmInfo) {
+            pharmInfo.classList.add('hidden');
+            pharmInfo.classList.remove('flex');
+            pharmInfo.innerHTML = '';
+        }
+        this.lastPharmacology = null;
         this.element.querySelector('#interaction-count').innerText = "0 Found";
         this.lastContacts = [];
         
@@ -1000,6 +1014,7 @@ export class LigandTab {
         const info = this.element.querySelector('#ligand-chemistry-info');
         const analogsInfo = this.element.querySelector('#ligand-analogs-info');
         const bioactivityInfo = this.element.querySelector('#ligand-bioactivity-info');
+        const pharmInfo = this.element.querySelector('#ligand-pharmacology-info');
         if (!info) return;
 
         const chemToken = ++this._chemToken;
@@ -1018,9 +1033,18 @@ export class LigandTab {
             bioactivityInfo.classList.remove('flex');
             bioactivityInfo.innerHTML = "";
         }
+        if (pharmInfo) {
+            pharmInfo.classList.add('hidden');
+            pharmInfo.classList.remove('flex');
+            pharmInfo.innerHTML = "";
+        }
+        this.lastPharmacology = null;
 
         try {
-            const data = await fetchLigandInfo(code);
+            const [data, pharmData] = await Promise.all([
+                fetchLigandInfo(code),
+                fetchLigandPharmacology(code).catch(() => null),
+            ]);
             if (chemToken !== this._chemToken || this.selectedLigandId !== ligandId) return;
             if (!data.chemistry) {
                 info.textContent = `${code}: no chemistry data found.`;
@@ -1032,11 +1056,25 @@ export class LigandTab {
             info.title = c.smiles ? `SMILES: ${c.smiles}` : '';
             this.renderLigandAnalogs(data.pubchem_analogs);
             this.renderLigandBioactivity(data.chembl_bioactivity);
+            this.lastPharmacology = pharmData;
+            this._syncPharmacologyVisibility();
         } catch (err) {
             if (chemToken !== this._chemToken) return;
             console.error("Failed to load ligand chemistry:", err);
             info.textContent = `${code}: chemistry lookup failed.`;
         }
+    }
+
+    _syncPharmacologyVisibility() {
+        const pharmInfo = this.element?.querySelector('#ligand-pharmacology-info');
+        if (!pharmInfo) return;
+        if (!this.lastPharmacology || getExperienceMode() === 'explorer') {
+            pharmInfo.classList.add('hidden');
+            pharmInfo.classList.remove('flex');
+            pharmInfo.innerHTML = '';
+            return;
+        }
+        renderLigandPharmacologyInto(pharmInfo, this.lastPharmacology);
     }
 
     // Real structurally-similar known compounds from PubChem (see

@@ -102,6 +102,8 @@ class App {
                 void this.viewer3D.loadSingleStructure(pdbId, chainId);
                 void this._refreshStandaloneLigands(pdbId);
             },
+            onAddHitWithChain: (pdbId, chainId) => this.addHitWithChain(pdbId, chainId),
+            onSuperimposeTopHits: (queryPdbId, hits) => this.superimposeDiscoveryHits(queryPdbId, hits),
             onSearchByText: (query) => searchStructuresByText(query),
             onStartStoryTour: (tour) => {
                 void this.startStoryTour(tour);
@@ -137,6 +139,7 @@ class App {
         });
         this.analyticsTab = new AnalyticsTab({
             onHighlightResidues: (chainMapping) => this.viewer3D.highlightResidues(chainMapping),
+            onColorSchemeRequest: (scheme) => this.viewer3D.setColorScheme(scheme),
             onGoToWorkspace: () => this.switchTab('workspace')
         });
         this.clustersTab = new ClustersTab({
@@ -593,6 +596,42 @@ class App {
         this.clearRunResults();
         this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
         this.syncViewerToStructureCount();
+    }
+
+    async addHitWithChain(pdbId, preferredChain = null) {
+        if (preferredChain && !this.chainSelections[pdbId]) {
+            this.chainSelections[pdbId] = preferredChain;
+        }
+        await this.addPDB(pdbId);
+    }
+
+    async superimposeDiscoveryHits(queryPdbId, hits) {
+        if (!Array.isArray(hits) || hits.length === 0) return;
+        const normalizedQuery = (queryPdbId || '').trim().toUpperCase();
+        const combined = [
+            ...(normalizedQuery ? [normalizedQuery] : []),
+            ...hits.map(h => h.pdbId),
+        ].slice(0, this.maxProteins);
+        if (combined.length < 2) return;
+
+        const nextChains = {};
+        if (normalizedQuery && this.chainSelections[normalizedQuery]) {
+            nextChains[normalizedQuery] = this.chainSelections[normalizedQuery];
+        }
+        hits.forEach(h => {
+            if (h.chain) nextChains[h.pdbId] = h.chain;
+        });
+
+        this.selectedPDBs = combined;
+        this.chainSelections = nextChains;
+        this.clearRunResults();
+        this.workspaceTab.hideDiscoveryPanel?.();
+        this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+        this.switchTab('workspace');
+        const ok = await this.loadChainsMetadata(combined);
+        if (ok) {
+            await this.executeAlignment();
+        }
     }
 
     async loadQuickStart(pdbIds) {

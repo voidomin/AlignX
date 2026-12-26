@@ -106,6 +106,11 @@ for how to actually use each one.
 | 73 | IntAct curated molecular interaction partners | SPA | [§2.12](#212-functional-annotation) |
 | 74 | Rhea biochemical reactions | SPA | [§2.12](#212-functional-annotation) |
 | 75 | Open Targets druggability/tractability | SPA | [§2.12](#212-functional-annotation) |
+| 76 | Translational drug candidates, openFDA labels & ClinicalTrials.gov v2 studies | SPA | [§2.12](#212-functional-annotation) |
+| 77 | Medicinal chemistry ADMET & Drug-Likeness Scorecard (Lipinski, Veber, BBB) | SPA | [§2.6](#26-ligand-hunter) |
+| 78 | Whole-protein 3D Clinical Variant Hotspot Map (`Clinical variants (ClinVar)`) | SPA | [§2.14](#214-mutation-impact-mapping) |
+| 79 | Smart clinical variant resolver (`rsID`, 3-letter HGVS, `-Met1` mature offset) | SPA | [§2.14](#214-mutation-impact-mapping) |
+| 80 | One-click Discover → Compare superposition bridge | SPA | [§3](#3-discover-mode-structure-to-function) |
 
 ---
 

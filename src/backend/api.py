@@ -34,6 +34,7 @@ sys.path.insert(0, str(project_root))
 from src.backend.annotation_aggregator import AnnotationAggregator
 from src.backend.blast_client import BlastClient
 from src.backend.clash_calculator import calculate_clash_score
+from src.backend.clinical_pharmacology import ClinicalPharmacologyService
 from src.backend.clustalo_client import ClustalOmegaClient
 from src.backend.coordinator import AnalysisCoordinator
 from src.backend.database import HistoryDatabase
@@ -58,6 +59,7 @@ from src.backend.rmsd_calculator import (
 )
 from src.backend.tm_score_calculator import calculate_pairwise_tm_score
 from src.backend.validation_service import fetch_pdbe_validation
+from src.backend.variant_landscape import VariantLandscapeService
 from src.utils.config_loader import load_config, save_config
 from src.utils.logger import get_logger, sanitize_for_log
 
@@ -324,6 +326,8 @@ history_db = HistoryDatabase()
 ligand_analyzer = LigandAnalyzer(config, cache_db=history_db)
 interface_analyzer = InterfaceAnalyzer()
 annotation_aggregator = AnnotationAggregator(config, cache_db=history_db)
+clinical_pharmacology_service = ClinicalPharmacologyService(config, cache_db=history_db)
+variant_landscape_service = VariantLandscapeService(config, cache_db=history_db)
 rmsd_analyzer = RMSDAnalyzer(config)
 ramachandran_service = RamachandranService()
 
@@ -2629,6 +2633,32 @@ async def get_ligand_info(ligand_code: Annotated[str, Query(...)]):
 
 
 @app.get(
+    "/api/ligand-pharmacology",
+    tags=["Ligands & Interfaces"],
+    responses={400: {"description": "Invalid ligand_code"}},
+)
+async def get_ligand_pharmacology(ligand_code: Annotated[str, Query(...)]):
+    """
+    Fetch medicinal-chemistry ADMET / drug-likeness descriptors (PubChem
+    Lipinski Rule of 5, Veber Oral Bioavailability, and passive BBB
+    permeability estimate), openFDA drug label metadata (indications and
+    boxed-warning alerts), and active ClinicalTrials.gov v2 studies for a
+    co-crystallized 3-letter ligand code.
+    """
+    _safe_segment(ligand_code, "ligand_code")
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        chemistry = await ligand_analyzer.fetch_ligand_chemistry(ligand_code, client)
+        pharmacology = await clinical_pharmacology_service.fetch_ligand_pharmacology(
+            chemistry, client
+        )
+    return {
+        "ligand_code": ligand_code.upper(),
+        **pharmacology,
+    }
+
+
+@app.get(
     "/api/pockets",
     tags=["Ligands & Interfaces"],
     responses={
@@ -3144,6 +3174,132 @@ async def get_mutation_tolerance(
         "chain": chain,
         "tolerance": sanitize_for_json(tolerance),
     }
+
+
+@app.get(
+    "/api/clinical-landscape",
+    tags=["Annotations"],
+    responses={400: {"description": "Invalid pdb_id or chain"}},
+)
+async def get_clinical_landscape(
+    pdb_id: Annotated[str, Query(...)],
+    chain: Annotated[str | None, Query()] = None,
+):
+    """
+    Fetch the translational drug discovery & clinical trials landscape for
+    a target structure (Open Targets v4 approved drugs & clinical-stage
+    candidates, lead openFDA drug label summary, and ClinicalTrials.gov v2
+    studies).
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+
+    source = PDBManager.detect_source(pdb_id)
+    effective_chain = chain or ("A" if source == "pdb" else None)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        accession = await annotation_aggregator._resolve_structure_accession(
+            pdb_id, effective_chain, source, client, None
+        )
+        if not accession:
+            return {
+                "pdb_id": pdb_id,
+                "chain": effective_chain,
+                "landscape": {
+                    "accession": None,
+                    "gene_symbol": None,
+                    "ensembl_id": None,
+                    "total_candidates": 0,
+                    "approved_count": 0,
+                    "drugs": [],
+                    "lead_fda_label": None,
+                    "clinical_trials": {"total_count": 0, "studies": []},
+                },
+            }
+        summary = await annotation_aggregator.fetch_uniprot_gene_and_sequence(
+            accession, client
+        )
+        landscape = await clinical_pharmacology_service.fetch_target_clinical_landscape(
+            accession, summary.get("gene"), client
+        )
+    return {
+        "pdb_id": pdb_id,
+        "chain": effective_chain,
+        "landscape": landscape,
+    }
+
+
+@app.get(
+    "/api/variant-landscape",
+    tags=["Annotations"],
+    responses={400: {"description": "Invalid pdb_id or chain"}},
+)
+async def get_variant_landscape(
+    pdb_id: Annotated[str, Query(...)],
+    chain: Annotated[str | None, Query()] = None,
+):
+    """
+    Aggregate whole-protein clinical variant hotspots (Pathogenic, VUS, and
+    Benign classifications from EBI Proteins Variation / ClinVar) mapped onto
+    this structure's author residue numbering for 3D hotspot coloring.
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+
+    source = PDBManager.detect_source(pdb_id)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        landscape = await variant_landscape_service.aggregate_variant_landscape(
+            pdb_id, chain, source, annotation_aggregator, client
+        )
+    return {
+        "pdb_id": pdb_id,
+        "chain": landscape.get("chain") or chain,
+        "variants": landscape,
+    }
+
+
+@app.get(
+    "/api/resolve-variant",
+    tags=["Annotations"],
+    responses={
+        400: {"description": "Invalid pdb_id, chain, or variant query format"},
+        404: {"description": "Could not resolve variant onto this structure"},
+    },
+)
+async def resolve_variant_impact(
+    pdb_id: Annotated[str, Query(...)],
+    chain: Annotated[str, Query(...)],
+    query: Annotated[str, Query(...)],
+):
+    """
+    Resolve a clinical variant notation (dbSNP `rs334`, 3-letter HGVS
+    `p.Glu6Val`, or 1-letter `E6V` shorthand with initiator-Met mature-peptide
+    offset detection) onto a structure's author residue and return its full
+    ClinVar + AlphaMissense + gnomAD mutation impact assessment.
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+
+    source = PDBManager.detect_source(pdb_id)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        try:
+            resolved = await variant_landscape_service.resolve_variant_query(
+                query, pdb_id, chain, source, annotation_aggregator, client
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    impact = await get_mutation_impact(
+        pdb_id=pdb_id,
+        chain=chain,
+        resi=resolved["resi"],
+        mutant=resolved["mutant_residue"],
+    )
+    impact["query"] = query.strip()
+    impact["mature_peptide_offset"] = bool(resolved["mature_peptide_offset"])
+    impact["resolution_note"] = resolved["resolution_note"]
+    return impact
 
 
 @app.get(
