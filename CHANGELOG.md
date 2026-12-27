@@ -2,6 +2,16 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.2.0]
+
+3D Structural Depth, Active-Site Motif Search, NMR Ensemble Player, 2D-to-3D Brushing, Literature & GTEx 54-Tissue Suite:
+- **Exact Bidirectional Author ↔ Mustang Superposition Coordinate Mapper (`coordinator.py`, `Viewer3D.js`)**: computes per-structure `author_to_aligned` and `aligned_to_author` residue lookup tables during alignment so 3D superposition clicks, ClinVar lookups, domain/variant 3D highlights, and residue-level annotation color schemes never drift when crystal constructs start at residue > 1 or have unresolved loop gaps.
+- **Bidirectional 2D Chart ↔ 3D Viewer Brushing ("Click-to-Fly")**: wired interactive `plotly_click` handlers across RMSF, GNM Flexibility, Contact Map, Difference-Distance Matrix, AlphaFold PAE Matrix (drawing live 3D dashed inter-residue distance vectors), and RMSD Heatmap (soloing clicked structure pairs in 3D), plus clickable Ramachandran outlier chips that fly the 3D camera straight to strained residues.
+- **Multi-Model NMR Ensemble & Trajectory Player**: detects multi-model PDB structures (such as NMR ensembles like `1L2Y` Trp-cage) and docks a contextual `#hud-ensemble-player` bar with Play/Pause oscillation, state frame slider (`State k/N`), and one-click `Bundle Cloud` ribbon overlay.
+- **3D Protein-Protein Interface Spotlight & ClinVar Pathogenicity Cross-Check**: added `Spotlight Interface in 3D` in `Ligands → Protein-Protein Interface` alongside automatic cross-checking of interface contact residues against documented human pathogenic ClinVar hotspots.
+- **RCSB 3D Active-Site Structural Motif Search (`/api/strucmotif`)**: translates author residue coordinates to PDB `label_asym_id` / `label_seq_id` via RCSB GraphQL and queries RCSB Search API v2 `strucmotif` (`SIDE_CHAIN` geometry) with M-CSA catalytic site auto-fill and one-click `3D` / `+ Add` actions.
+- **Europe PMC Scientific Literature & `.bib` Drawer + GTEx 54-Tissue Expression (`/api/literature`, `/api/gtex-expression`)**: added landmark top-cited & recent open-access/preprint article search with per-paper and batch BibTeX (`.bib`) copying, plus quantitative baseline mRNA expression (median TPM across 54 adult tissues from GTEx Portal API V2 `gtex_v10`).
+
 ## [4.1.0]
 
 Biotech Drug Discovery, Clinical Trials, ADMET Scorecard, 3D ClinVar Variant Hotspot Map, and One-Click Discover-to-Compare Bridge:

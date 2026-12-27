@@ -196,6 +196,45 @@ class AnalysisCoordinator:
             )
         return True, "", cleaned_files
 
+    def _build_run_residue_maps(
+        self,
+        pdb_files: list[Path],
+        chain_selection: dict[str, str] | None,
+        remove_water: bool,
+        remove_heteroatoms: bool,
+    ) -> dict[str, dict[str, dict[str, int]]]:
+        """Builds bidirectional `author_to_aligned` and `aligned_to_author`
+        residue lookup tables per structure so 3D superposition clicks and
+        residue-level annotation color schemes never drift from author
+        numbering when crystal constructs start at residue > 1 or have gaps."""
+        maps: dict[str, dict[str, dict[str, int]]] = {}
+        for pdb_file in pdb_files:
+            pdb_id = pdb_file.stem.split("_")[0].upper()
+            try:
+                target_chain = chain_selection.get(pdb_id) if chain_selection else None
+                if not target_chain:
+                    info = self.pdb_manager.analyze_structure(pdb_file)
+                    if info.get("chains"):
+                        target_chain = info["chains"][0]["id"]
+                renumber = self.pdb_manager.build_residue_renumber_map(
+                    pdb_file,
+                    chain=target_chain,
+                    remove_heteroatoms=remove_heteroatoms,
+                    remove_water=remove_water,
+                )
+                maps[pdb_id] = {
+                    "author_to_aligned": {
+                        str(auth): al for auth, al in renumber.items()
+                    },
+                    "aligned_to_author": {
+                        str(al): auth for auth, al in renumber.items()
+                    },
+                }
+            except Exception as e:
+                logger.warning(f"Residue map build skipped for {pdb_id}: {e}")
+                maps[pdb_id] = {"author_to_aligned": {}, "aligned_to_author": {}}
+        return maps
+
     def _analyze_ligands(
         self, pdb_files: list[Path]
     ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
@@ -405,6 +444,9 @@ class AnalysisCoordinator:
             if not results:
                 return False, "Failed to process result directory", None
 
+            results["residue_maps"] = self._build_run_residue_maps(
+                pdb_files, chain_selection, remove_water, remove_heteroatoms
+            )
             self._attach_ligand_analysis(pdb_files, results)
             self._generate_insights(self.config, results)
             self._persist_run(

@@ -9,6 +9,9 @@ vi.mock('../api.js', () => ({
     resolveVariantImpact: vi.fn(),
     fetchVariantLandscape: vi.fn(),
     fetchClinicalLandscape: vi.fn(),
+    fetchGtexExpression: vi.fn(),
+    fetchLiterature: vi.fn(),
+    fetchStrucmotifSearch: vi.fn(),
     fetchPae: vi.fn(),
     fetchFlexibility: vi.fn(),
     submitDdgStabilityJob: vi.fn(),
@@ -16,7 +19,7 @@ vi.mock('../api.js', () => ({
     pollJobUntilDone: vi.fn(),
 }));
 
-import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api.js';
+import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchGtexExpression, fetchLiterature, fetchStrucmotifSearch, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api.js';
 
 function makeTab(overrides = {}) {
     return new AnalyticsTab(overrides);
@@ -1792,6 +1795,97 @@ describe('AnalyticsTab', () => {
             await Promise.resolve();
             expect(fetchClinicalLandscape).toHaveBeenCalledWith('4HHB', 'B');
             expect(tab.element.querySelector('#clinical-landscape-content').textContent).toContain('Voxelotor');
+        });
+
+        it('supports 2D-to-3D chart brushing, clickable Ramachandran outlier chips, GTEx, StrucMotif, and Europe PMC panels', async () => {
+            const onHighlightResidues = vi.fn();
+            const onDrawResiduePair = vi.fn();
+            const onSoloStructurePair = vi.fn();
+
+            fetchGtexExpression.mockResolvedValue({
+                expression: {
+                    gene_symbol: 'HBB',
+                    gencode_id: 'ENSG00000244734.4',
+                    tissue_count: 54,
+                    top_tissues: [{ tissue_id: 'Whole_Blood', tissue_name: 'Whole Blood', median_tpm: 42000.5 }],
+                },
+            });
+            fetchStrucmotifSearch.mockResolvedValue({
+                pdb_id: '1ACB',
+                chain: 'E',
+                residues: [57, 102, 195],
+                total_count: 100,
+                matches: [{ pdb_id: '1QRW', score: 0.94, title: 'Chymotrypsin' }],
+            });
+            fetchLiterature.mockResolvedValue({
+                literature: {
+                    total_count: 5,
+                    articles: [{ title: 'Sickle Hemoglobin Structure', authors: 'Pauling L', journal: 'Science', year: '1949', url: 'https://europepmc.org/', bibtex: '@article{p1}' }],
+                },
+            });
+
+            const tab = makeTab({ onHighlightResidues, onDrawResiduePair, onSoloStructurePair });
+            tab.render();
+
+            const handlers = {};
+            ['#rmsf-plotly-chart', '#rmsd-plotly-heatmap', '#pae-plotly', '#contact-map-plotly'].forEach(sel => {
+                const el = tab.element.querySelector(sel);
+                el.on = vi.fn((evtName, cb) => { handlers[sel] = cb; });
+            });
+
+            tab.updateResults(
+                'run_1',
+                { heatmap: { data: [{ x: ['1ACB', '4HHB'], y: ['1ACB', '4HHB'], z: [[0, 1.2], [1.2, 0]] }], layout: {} } },
+                { ramachandran: { favored_percent: 94.0, outlier_count: 2, outliers_list: ['GLU43 (Chain A)', 'B:VAL12'] } },
+                [0.5, 1.8, 2.4],
+                [],
+                null,
+                structuresFor(['1ACB', '4HHB'], { '1ACB': 'E', '4HHB': 'B' })
+            );
+
+            // Clickable Ramachandran outlier chip
+            const outlierChips = tab.element.querySelectorAll('.ramachandran-outlier-chip');
+            expect(outlierChips).toHaveLength(2);
+            outlierChips[0].click();
+            expect(onHighlightResidues).toHaveBeenCalledWith({ A: [43] });
+            outlierChips[1].click();
+            expect(onHighlightResidues).toHaveBeenCalledWith({ B: [12] });
+
+            // Plotly RMSF & RMSD heatmap brushing
+            handlers['#rmsf-plotly-chart']({ points: [{ x: 2 }] });
+            expect(onHighlightResidues).toHaveBeenCalledWith({ A: [2], B: [2] });
+            handlers['#rmsd-plotly-heatmap']({ points: [{ x: '4HHB', y: '1ACB' }] });
+            expect(onSoloStructurePair).toHaveBeenCalledWith('1ACB', '4HHB');
+
+            // Contact Map 2D -> 3D vector brushing
+            tab.renderContactMapHeatmap({ matrix: [[0, 1], [1, 0]] });
+            handlers['#contact-map-plotly']({ points: [{ x: 1, y: 0 }] });
+            expect(onDrawResiduePair).toHaveBeenCalledWith({ pdbId: '1ACB', resiA: 1, resiB: 2, isAuthorResi: false });
+
+            // GTEx 54-tissue panel
+            tab.element.querySelector('#gtex-expression-load-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fetchGtexExpression).toHaveBeenCalledWith('1ACB', 'E');
+            expect(tab.element.querySelector('#gtex-expression-content').textContent).toContain('Whole Blood');
+
+            // Catalytic autofill + StrucMotif search
+            tab.annotationsCache['1ACB'] = { catalytic_sites: [{ resi: 57 }, { resi: 102 }, { resi: 195 }] };
+            tab.element.querySelector('#strucmotif-autofill-btn').click();
+            expect(tab.element.querySelector('#strucmotif-residues-input').value).toBe('57, 102, 195');
+            tab.element.querySelector('#strucmotif-search-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fetchStrucmotifSearch).toHaveBeenCalledWith('1ACB', 'E', [57, 102, 195]);
+            expect(tab.element.querySelector('#strucmotif-results-content').textContent).toContain('1QRW');
+
+            // Europe PMC literature panel
+            tab.element.querySelector('#literature-topic-input').value = 'inhibitor';
+            tab.element.querySelector('#literature-search-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fetchLiterature).toHaveBeenCalledWith({ pdbId: '1ACB', chain: 'E', topic: 'inhibitor' });
+            expect(tab.element.querySelector('#literature-results-content').textContent).toContain('Sickle Hemoglobin Structure');
         });
     });
 });

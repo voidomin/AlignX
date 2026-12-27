@@ -57,6 +57,7 @@ from src.backend.rmsd_calculator import (
     get_morph_frames,
     get_structure_contact_map,
 )
+from src.backend.structural_intelligence import StructuralIntelligenceService
 from src.backend.tm_score_calculator import calculate_pairwise_tm_score
 from src.backend.validation_service import fetch_pdbe_validation
 from src.backend.variant_landscape import VariantLandscapeService
@@ -328,6 +329,9 @@ interface_analyzer = InterfaceAnalyzer()
 annotation_aggregator = AnnotationAggregator(config, cache_db=history_db)
 clinical_pharmacology_service = ClinicalPharmacologyService(config, cache_db=history_db)
 variant_landscape_service = VariantLandscapeService(config, cache_db=history_db)
+structural_intelligence_service = StructuralIntelligenceService(
+    config, cache_db=history_db
+)
 rmsd_analyzer = RMSDAnalyzer(config)
 ramachandran_service = RamachandranService()
 
@@ -3300,6 +3304,139 @@ async def resolve_variant_impact(
     impact["mature_peptide_offset"] = bool(resolved["mature_peptide_offset"])
     impact["resolution_note"] = resolved["resolution_note"]
     return impact
+
+
+@app.get(
+    "/api/gtex-expression",
+    tags=["Annotations"],
+    responses={400: {"description": "Invalid pdb_id or chain"}},
+)
+async def get_gtex_expression(
+    pdb_id: Annotated[str, Query(...)],
+    chain: Annotated[str | None, Query()] = None,
+):
+    """
+    Fetch quantitative baseline mRNA expression (median TPM across 54 adult
+    human tissues from GTEx Portal API v2 `gtex_v10`) for a structure's
+    resolved human gene symbol.
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+
+    source = PDBManager.detect_source(pdb_id)
+    effective_chain = chain or ("A" if source == "pdb" else None)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        accession = await annotation_aggregator._resolve_structure_accession(
+            pdb_id, effective_chain, source, client, None
+        )
+        gene = None
+        if accession:
+            summary = await annotation_aggregator.fetch_uniprot_gene_and_sequence(
+                accession, client
+            )
+            gene = summary.get("gene")
+        expression = await structural_intelligence_service.fetch_gtex_expression(
+            gene, client
+        )
+    return {
+        "pdb_id": pdb_id,
+        "chain": effective_chain,
+        "accession": accession,
+        "expression": expression,
+    }
+
+
+@app.get(
+    "/api/literature",
+    tags=["Annotations"],
+    responses={400: {"description": "Invalid query or pdb_id"}},
+)
+async def get_contextual_literature(
+    pdb_id: Annotated[str | None, Query()] = None,
+    chain: Annotated[str | None, Query()] = None,
+    topic: Annotated[str | None, Query(max_length=140)] = None,
+):
+    """
+    Fetch landmark top-cited articles and recent open-access / preprint
+    scientific literature from Europe PMC matching a structure's resolved
+    gene / accession and/or a custom ligand or mutation topic, complete with
+    ready-to-export BibTeX (`.bib`) citations.
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        terms: list[str] = []
+        if pdb_id:
+            source = PDBManager.detect_source(pdb_id)
+            effective_chain = chain or ("A" if source == "pdb" else None)
+            accession = await annotation_aggregator._resolve_structure_accession(
+                pdb_id, effective_chain, source, client, None
+            )
+            if accession:
+                summary = await annotation_aggregator.fetch_uniprot_gene_and_sequence(
+                    accession, client
+                )
+                terms.append(summary.get("gene") or accession)
+            elif source == "pdb":
+                terms.append(pdb_id.upper())
+        if topic and topic.strip():
+            terms.append(topic.strip())
+
+        search_query = " ".join(terms).strip()
+        if not search_query:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide a resolvable pdb_id or a search topic.",
+            )
+        literature = await structural_intelligence_service.fetch_literature(
+            search_query, client
+        )
+    return {
+        "pdb_id": pdb_id,
+        "literature": literature,
+    }
+
+
+@app.get(
+    "/api/strucmotif",
+    tags=["Annotations"],
+    responses={
+        400: {"description": "Invalid PDB ID, chain, or motif residue list"},
+        404: {"description": "Residues or chain not found in RCSB entry"},
+    },
+)
+async def search_structural_motif(
+    pdb_id: Annotated[str, Query(...)],
+    chain: Annotated[str, Query(...)],
+    residues: Annotated[str, Query(..., max_length=80)],
+    rmsd_cutoff: Annotated[float, Query(ge=0.5, le=4.0)] = 1.5,
+):
+    """
+    Search RCSB PDB for structures carrying a convergent 3D sidechain geometry
+    (`service: "strucmotif"`) matching 2-10 active-site or pocket residues on
+    an experimentally solved 4-character PDB entry.
+    """
+    _safe_segment(pdb_id, "pdb_id")
+    _safe_segment(chain, "chain")
+    raw_tokens = [tok.strip() for tok in residues.split(",") if tok.strip()]
+    if not raw_tokens or not all(tok.isdigit() for tok in raw_tokens):
+        raise HTTPException(
+            status_code=400,
+            detail="Provide comma-separated positive residue numbers (e.g. 57,102,195).",
+        )
+    resi_ints = [int(tok) for tok in raw_tokens]
+
+    async with httpx.AsyncClient(timeout=22.0) as client:
+        try:
+            result = await structural_intelligence_service.search_strucmotif(
+                pdb_id, chain, resi_ints, client, rmsd_cutoff=rmsd_cutoff
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return result
 
 
 @app.get(

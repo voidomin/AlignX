@@ -39,6 +39,8 @@ function makeMockViewer() {
         removeAllSurfaces: vi.fn(),
         getModel: vi.fn(() => ({ selectedAtoms: vi.fn(() => []) })),
         addModelsAsFrames: vi.fn(),
+        addModels: vi.fn(),
+        setFrame: vi.fn(),
         animate: vi.fn(),
         stopAnimate: vi.fn(),
     };
@@ -1608,6 +1610,73 @@ describe('Viewer3D', () => {
                 { chain: 'A', resi: [6], atom: 'CA' },
                 expect.objectContaining({ sphere: expect.objectContaining({ color: '#EF4444' }) })
             );
+        });
+
+        it('translates author<->aligned residues, draws 3D residue vectors, solos structure pairs, spotlights interfaces, and plays multi-model NMR ensembles', async () => {
+            const v = makeViewer();
+            await v.loadSuperposition(
+                'run_map',
+                ['4RLT', '3UG9', '2ITO'],
+                { '4RLT': 'A', '3UG9': 'A', '2ITO': 'A' },
+                { index: ['4RLT', '3UG9', '2ITO'], data: [[0, 1.1, 1.5], [1.1, 0, 1.8], [1.5, 1.8, 0]] },
+                {
+                    '3UG9': {
+                        author_to_aligned: { 712: 5, 790: 83 },
+                        aligned_to_author: { 5: 712, 83: 790 },
+                    },
+                }
+            );
+
+            // Author <-> Aligned lookup + highlightAuthorResidues
+            expect(v._authorResiFor(v.structures[1], 5)).toBe(712);
+            expect(v._alignedResiFor(v.structures[1], 790)).toBe(83);
+            mockViewer.addStyle.mockClear();
+            v.highlightAuthorResidues({ A: [712, 790] }, '3UG9');
+            expect(mockViewer.addStyle).toHaveBeenCalledWith({ chain: 'B', resi: [5, 83] }, expect.any(Object));
+
+            // Pair soloing toggles hiddenKeys cleanly
+            v.soloStructurePair('4RLT', '3UG9');
+            expect(v.hiddenKeys.has('struct:2ITO:C')).toBe(true);
+            v.soloStructurePair('4RLT', '3UG9');
+            expect(v.hiddenKeys.size).toBe(0);
+
+            // 3D residue-pair vector drawing
+            mockViewer.getModel.mockReturnValue({
+                selectedAtoms: vi.fn((sel) => (sel.resi === 5 ? [{ x: 0, y: 0, z: 0 }] : [{ x: 3, y: 4, z: 0 }])),
+            });
+            v.drawResiduePairVector({ pdbId: '3UG9', resiA: 712, resiB: 790, isAuthorResi: true });
+            expect(mockViewer.addLine).toHaveBeenCalled();
+            expect(mockViewer.addLabel).toHaveBeenCalledWith(expect.stringContaining('5.0 Å'), expect.any(Object));
+
+            // 3D Protein-Protein Interface Spotlight with pathogenic hotspot sphere
+            mockViewer.addStyle.mockClear();
+            v.spotlightChainInterface('A', 'B', [{ resi: 10 }], [{ resi: 6 }], new Set(['B:6']));
+            expect(mockViewer.addStyle).toHaveBeenCalledWith(
+                { chain: 'B', resi: [6] },
+                expect.objectContaining({ sphere: expect.objectContaining({ color: '#EF4444' }) })
+            );
+
+            // Multi-model NMR Ensemble Scrubber & Bundle Cloud
+            const nmrPdb = 'MODEL        1\nATOM      1  CA  ALA A   1       0.000   0.000   0.000\nENDMDL\nMODEL        2\nATOM      1  CA  ALA A   1       1.000   0.000   0.000\nENDMDL\n';
+            global.fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => nmrPdb });
+            await v.loadSingleStructure('1L2Y');
+
+            expect(v.ensembleModelCount).toBe(2);
+            expect(mockViewer.addModelsAsFrames).toHaveBeenCalled();
+            const ensembleBar = v.element.querySelector('#hud-ensemble-player');
+            expect(ensembleBar.classList.contains('hidden')).toBe(false);
+
+            ensembleBar.querySelector('#ensemble-play-btn').click();
+            expect(v.isEnsemblePlaying).toBe(true);
+            expect(mockViewer.animate).toHaveBeenCalled();
+
+            v.setEnsembleFrame(1);
+            expect(mockViewer.setFrame).toHaveBeenCalledWith(1);
+            expect(v.isEnsemblePlaying).toBe(false);
+
+            ensembleBar.querySelector('#ensemble-bundle-btn').click();
+            expect(v.isEnsembleBundled).toBe(true);
+            expect(mockViewer.addModels).toHaveBeenCalled();
         });
     });
 });
