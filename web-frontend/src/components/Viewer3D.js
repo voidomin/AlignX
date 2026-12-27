@@ -100,6 +100,7 @@ export class Viewer3D {
     flexibilityScoresByPdbId = {};
     paeDomainColorsByPdbId = {};
     clinicalVariantTiersByPdbId = {};
+    residueMapsByPdbId = {};
 
     interactionMode = 'inspect';
     inspectLabelHandle = null;
@@ -111,6 +112,13 @@ export class Viewer3D {
     isMorphing = false;
     activeTour = null;
     activeTourStep = 0;
+
+    ensembleModelCount = 1;
+    ensembleFrameIndex = 0;
+    isEnsemblePlaying = false;
+    isEnsembleBundled = false;
+    rawSinglePdbData = null;
+    rawSingleFormat = 'pdb';
 
     constructor(props = {}) {
         this.onAtomSelect = props.onAtomSelect || null;
@@ -375,8 +383,9 @@ export class Viewer3D {
                 <div id="hud-color-legend" class="viewer-hud-panel hidden absolute bottom-3 left-3 bg-surface/90 border border-border-subtle px-2.5 py-1.5 rounded-md z-10 max-w-[235px]"></div>
             </div>
 
-            <!-- Docked Story Tour / Residue Inspector Drawer (below canvas so 3D protein & HUD stay unobstructed) -->
+            <!-- Docked Story Tour / Ensemble Scrubber / Residue Inspector Drawer (below canvas so 3D protein & HUD stay unobstructed) -->
             <div id="viewer-bottom-drawer" class="relative z-20 shrink-0 rounded-b-lg">
+                <div id="hud-ensemble-player" class="hidden bg-surface border-t border-border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5"></div>
                 <div id="hud-story-tour" class="hidden bg-surface border-t border-accent/40 p-3.5 rounded-b-lg flex flex-col gap-2 max-h-[245px] overflow-y-auto"></div>
                 <div id="hud-inspect-card" class="hidden bg-surface border-t border-border p-3 rounded-b-lg flex flex-col gap-1.5 max-h-[245px] overflow-y-auto"></div>
             </div>
@@ -554,9 +563,11 @@ export class Viewer3D {
 
     _syncBottomDrawer() {
         const canvasContainer = this.element?.querySelector('[id="3d-canvas-container"]');
+        const ensembleBar = this.element?.querySelector('#hud-ensemble-player');
         const tourSlot = this.element?.querySelector('#hud-story-tour');
         const inspectCard = this.element?.querySelector('#hud-inspect-card');
         const hasDrawerContent = Boolean(
+            (ensembleBar && !ensembleBar.classList.contains('hidden')) ||
             (tourSlot && !tourSlot.classList.contains('hidden')) ||
             (inspectCard && !inspectCard.classList.contains('hidden'))
         );
@@ -583,9 +594,16 @@ export class Viewer3D {
     }
 
     resetView() {
+        this._clearMeasurement();
         this._clearInspectLabel();
         this._hideInspectorOverlay();
+        this.hiddenKeys.clear();
         this.resetCartoonStyles();
+        if (this.currentRunId) {
+            this._renderHUD();
+        } else if (this.structures[0]) {
+            this._renderSingleStructureHUD(this.structures[0].pdbId);
+        }
         this.setCameraPreset('center');
     }
 
@@ -809,6 +827,18 @@ export class Viewer3D {
         return `${structure.pdbId}:${chain}`;
     }
 
+    _authorResiFor(structure, atomResi) {
+        if (!this.currentRunId || !structure?.pdbId) return atomResi;
+        const mapped = this.residueMapsByPdbId?.[structure.pdbId]?.aligned_to_author?.[String(atomResi)];
+        return mapped ?? atomResi;
+    }
+
+    _alignedResiFor(structure, authorResi) {
+        if (!this.currentRunId || !structure?.pdbId) return authorResi;
+        const mapped = this.residueMapsByPdbId?.[structure.pdbId]?.author_to_aligned?.[String(authorResi)];
+        return mapped ?? authorResi;
+    }
+
     async setColorScheme(scheme) {
         this.currentColorScheme = scheme;
         const schemeToken = (this._colorSchemeToken = (this._colorSchemeToken || 0) + 1);
@@ -898,7 +928,8 @@ export class Viewer3D {
         }
         return {
             colorfunc: (atom) => {
-                const score = scores[atom.resi];
+                const authorResi = this._authorResiFor(structure, atom.resi);
+                const score = scores[authorResi];
                 return score === undefined ? '#4B5563' : this._missenseColorForScore(score);
             },
         };
@@ -934,7 +965,8 @@ export class Viewer3D {
         }
         return {
             colorfunc: (atom) => {
-                const score = scores[atom.resi];
+                const authorResi = this._authorResiFor(structure, atom.resi);
+                const score = scores[authorResi];
                 return score === undefined ? '#4B5563' : this._missenseColorForScore(score);
             },
         };
@@ -946,7 +978,7 @@ export class Viewer3D {
             return { color: structure.color };
         }
         return {
-            colorfunc: (atom) => colors[atom.resi] ?? '#4B5563',
+            colorfunc: (atom) => colors[this._authorResiFor(structure, atom.resi)] ?? '#4B5563',
         };
     }
 
@@ -979,7 +1011,7 @@ export class Viewer3D {
             return { color: structure.color };
         }
         return {
-            colorfunc: (atom) => colors[atom.resi] ?? '#4B5563',
+            colorfunc: (atom) => colors[this._authorResiFor(structure, atom.resi)] ?? '#4B5563',
         };
     }
 
@@ -1013,7 +1045,7 @@ export class Viewer3D {
         };
         return {
             colorfunc: (atom) => {
-                const entry = perResidue[atom.resi];
+                const entry = perResidue[this._authorResiFor(structure, atom.resi)];
                 if (!entry) return '#4B5563';
                 return tierPalette[entry.tier] || '#60A5FA';
             },
@@ -1249,7 +1281,7 @@ export class Viewer3D {
         }
         return {
             colorfunc: (atom) => {
-                const score = scores[atom.resi];
+                const score = scores[this._authorResiFor(structure, atom.resi)];
                 return score === undefined ? '#4B5563' : this._missenseColorForScore(score);
             },
         };
@@ -1441,7 +1473,8 @@ export class Viewer3D {
             const pathogenicResi = Object.entries(perResidue)
                 .filter(([, entry]) => entry?.tier === 'pathogenic')
                 .map(([resi]) => Number.parseInt(resi, 10))
-                .filter(Number.isFinite);
+                .filter(Number.isFinite)
+                .map(authorResi => (isSingleMode ? authorResi : this._alignedResiFor(s, authorResi)));
             if (pathogenicResi.length === 0) return;
 
             const chain = isSingleMode ? this._effectiveChainFor(s) : s.mustangChain;
@@ -1618,6 +1651,141 @@ export class Viewer3D {
         return 'pdb';
     }
 
+    _countStructureModels(text, format) {
+        if (!text) return 1;
+        if (format === 'pdb') {
+            const matches = text.match(/^MODEL\s+\d+/gm);
+            return matches && matches.length > 1 ? matches.length : 1;
+        }
+        return 1;
+    }
+
+    _hideEnsemblePlayer() {
+        this.ensembleModelCount = 1;
+        this.ensembleFrameIndex = 0;
+        this.isEnsemblePlaying = false;
+        this.isEnsembleBundled = false;
+        this.rawSinglePdbData = null;
+        const bar = this.element?.querySelector('#hud-ensemble-player');
+        if (bar) {
+            bar.classList.add('hidden');
+            bar.innerHTML = '';
+        }
+        this._syncBottomDrawer();
+    }
+
+    _renderEnsemblePlayer() {
+        const bar = this.element?.querySelector('#hud-ensemble-player');
+        if (!bar || this.ensembleModelCount <= 1) return;
+        bar.classList.remove('hidden');
+        bar.innerHTML = '';
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2';
+
+        const badge = document.createElement('span');
+        badge.className = 'px-1.5 py-0.5 rounded bg-accent-muted text-accent font-mono text-[10px] font-semibold uppercase';
+        badge.textContent = `Ensemble · ${this.ensembleModelCount} States`;
+        left.appendChild(badge);
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.id = 'ensemble-play-btn';
+        playBtn.disabled = this.isEnsembleBundled;
+        playBtn.className = 'px-2 py-0.5 rounded border border-border-subtle bg-surface-raised hover:border-accent font-label-sm text-[11px] text-primary disabled:opacity-40 transition-colors';
+        playBtn.textContent = this.isEnsemblePlaying ? 'Pause' : 'Play';
+        playBtn.addEventListener('click', () => this.toggleEnsemblePlayback());
+        left.appendChild(playBtn);
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.id = 'ensemble-frame-slider';
+        slider.min = '1';
+        slider.max = String(this.ensembleModelCount);
+        slider.value = String(this.ensembleFrameIndex + 1);
+        slider.disabled = this.isEnsembleBundled;
+        slider.setAttribute('aria-label', 'Ensemble conformation state');
+        slider.className = 'w-24 sm:w-32 accent-accent';
+        slider.addEventListener('input', (e) => {
+            this.setEnsembleFrame(Number.parseInt(e.target.value, 10) - 1);
+        });
+        left.appendChild(slider);
+
+        const frameLbl = document.createElement('span');
+        frameLbl.id = 'ensemble-frame-label';
+        frameLbl.className = 'font-mono text-[11px] text-secondary';
+        frameLbl.textContent = this.isEnsembleBundled
+            ? 'All states'
+            : `State ${this.ensembleFrameIndex + 1}/${this.ensembleModelCount}`;
+        left.appendChild(frameLbl);
+
+        const bundleBtn = document.createElement('button');
+        bundleBtn.type = 'button';
+        bundleBtn.id = 'ensemble-bundle-btn';
+        bundleBtn.className = this.isEnsembleBundled
+            ? 'px-2.5 py-0.5 rounded border border-accent bg-accent-muted font-label-sm text-[11px] text-accent transition-colors'
+            : 'px-2.5 py-0.5 rounded border border-border-subtle bg-surface-raised hover:border-accent font-label-sm text-[11px] text-secondary hover:text-primary transition-colors';
+        bundleBtn.textContent = this.isEnsembleBundled ? 'Single State' : 'Bundle Cloud';
+        bundleBtn.title = 'Overlay all conformational states simultaneously as a translucent ribbon bundle';
+        bundleBtn.addEventListener('click', () => this.toggleEnsembleBundle());
+
+        bar.appendChild(left);
+        bar.appendChild(bundleBtn);
+        this._syncBottomDrawer();
+    }
+
+    toggleEnsemblePlayback() {
+        if (!this.viewer || this.ensembleModelCount <= 1 || this.isEnsembleBundled) return;
+        if (this.isEnsemblePlaying) {
+            this.viewer.stopAnimate?.();
+            this.isEnsemblePlaying = false;
+        } else {
+            this.viewer.animate?.({ loop: 'backAndForth', interval: 90, reps: 0 });
+            this.isEnsemblePlaying = true;
+        }
+        this._renderEnsemblePlayer();
+    }
+
+    setEnsembleFrame(frameIdx) {
+        if (!this.viewer || this.ensembleModelCount <= 1) return;
+        const clamped = Math.max(0, Math.min(this.ensembleModelCount - 1, frameIdx));
+        if (this.isEnsemblePlaying) {
+            this.viewer.stopAnimate?.();
+            this.isEnsemblePlaying = false;
+        }
+        this.ensembleFrameIndex = clamped;
+        this.viewer.setFrame?.(clamped);
+        this.viewer.render();
+        const lbl = this.element?.querySelector('#ensemble-frame-label');
+        if (lbl) lbl.textContent = `State ${clamped + 1}/${this.ensembleModelCount}`;
+    }
+
+    toggleEnsembleBundle() {
+        if (!this.viewer || !this.rawSinglePdbData || this.ensembleModelCount <= 1) return;
+        if (this.isEnsemblePlaying) {
+            this.viewer.stopAnimate?.();
+            this.isEnsemblePlaying = false;
+        }
+        this.isEnsembleBundled = !this.isEnsembleBundled;
+        this.viewer.clear();
+        if (this.isEnsembleBundled && typeof this.viewer.addModels === 'function') {
+            this.viewer.addModels(this.rawSinglePdbData, this.rawSingleFormat);
+            this._applyAllLoadedStyles({ opacity: 0.3 });
+        } else {
+            if (typeof this.viewer.addModelsAsFrames === 'function') {
+                this.viewer.addModelsAsFrames(this.rawSinglePdbData, this.rawSingleFormat);
+                this.viewer.setFrame?.(this.ensembleFrameIndex);
+            } else {
+                this.viewer.addModel(this.rawSinglePdbData, this.rawSingleFormat);
+            }
+            this._applyAllLoadedStyles();
+        }
+        this._wireClickHandler();
+        this.viewer.zoomTo();
+        this.viewer.render();
+        this._renderEnsemblePlayer();
+    }
+
     _resetTransientViewerState() {
         this._clearMeasurement();
         this._clearInspectLabel();
@@ -1651,7 +1819,7 @@ export class Viewer3D {
         }
     }
 
-    async loadSuperposition(runId, pdbIds, chainSelections, rmsdDf) {
+    async loadSuperposition(runId, pdbIds, chainSelections, rmsdDf, residueMaps = null) {
         if (!this.viewer) {
             this.init3Dmol();
         }
@@ -1677,8 +1845,10 @@ export class Viewer3D {
             if (loadToken !== this._loadToken || !this.viewer) return false;
 
             this._resetTransientViewerState();
+            this._hideEnsemblePlayer();
             this.hiddenKeys.clear();
             this.currentRunId = runId;
+            this.residueMapsByPdbId = residueMaps || {};
             this.structures = this._buildStructures(pdbIds, chainSelections);
             this.rmsdDf = rmsdDf || null;
 
@@ -1701,7 +1871,7 @@ export class Viewer3D {
             console.error("Error loading superposition coordinate data:", err);
             this._showErrorBanner(
                 `Could not load superimposed 3D coordinates (${err.message}).`,
-                () => { void this.loadSuperposition(runId, pdbIds, chainSelections, rmsdDf); }
+                () => { void this.loadSuperposition(runId, pdbIds, chainSelections, rmsdDf, residueMaps); }
             );
             return false;
         } finally {
@@ -1739,29 +1909,7 @@ export class Viewer3D {
             }
             if (loadToken !== this._loadToken || !this.viewer) return false;
 
-            this._resetTransientViewerState();
-            this.hiddenKeys.clear();
-            this.currentRunId = null;
-            this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
-            this.rmsdDf = null;
-
-            this.viewer.clear();
-            const format = this._detectStructureFormat(pdbData);
-            this.viewer.addModel(pdbData, format);
-            this._inspectLoadedModelMetrics();
-            this._applyAllLoadedStyles();
-
-            this._wireClickHandler();
-            if (selectedChain && this.singleModelChains.includes(selectedChain)) {
-                this.viewer.zoomTo({ chain: selectedChain });
-            } else {
-                this.viewer.zoomTo();
-            }
-            this._initialCameraView = this.viewer.getView?.() || null;
-            this.viewer.render();
-            this._renderSingleStructureHUD(pdbId);
-            this._updateColorSchemePopoverUI();
-            this._updateStylePickerUI();
+            this._mountSingleModelData(pdbId, pdbData, selectedChain);
             await this._syncSchemeAfterLoad();
             return true;
         } catch (err) {
@@ -1777,6 +1925,50 @@ export class Viewer3D {
                 this._setLoadingOverlay(false);
             }
         }
+    }
+
+    _mountSingleModelData(pdbId, pdbData, selectedChain) {
+        this._resetTransientViewerState();
+        this.hiddenKeys.clear();
+        this.currentRunId = null;
+        this.residueMapsByPdbId = {};
+        this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
+        this.rmsdDf = null;
+
+        this.viewer.clear();
+        const format = this._detectStructureFormat(pdbData);
+        const modelCount = this._countStructureModels(pdbData, format);
+        this.rawSinglePdbData = pdbData;
+        this.rawSingleFormat = format;
+        this.ensembleModelCount = modelCount;
+        this.ensembleFrameIndex = 0;
+        this.isEnsemblePlaying = false;
+        this.isEnsembleBundled = false;
+
+        if (modelCount > 1 && typeof this.viewer.addModelsAsFrames === 'function') {
+            this.viewer.addModelsAsFrames(pdbData, format);
+            this.viewer.setFrame?.(0);
+        } else {
+            this.viewer.addModel(pdbData, format);
+        }
+        this._inspectLoadedModelMetrics();
+        this._applyAllLoadedStyles();
+        this._wireClickHandler();
+
+        const zoomSel = selectedChain && this.singleModelChains.includes(selectedChain)
+            ? { chain: selectedChain }
+            : undefined;
+        this.viewer.zoomTo(zoomSel);
+        this._initialCameraView = this.viewer.getView?.() || null;
+        this.viewer.render();
+        this._renderSingleStructureHUD(pdbId);
+        if (modelCount > 1) {
+            this._renderEnsemblePlayer();
+        } else {
+            this._hideEnsemblePlayer();
+        }
+        this._updateColorSchemePopoverUI();
+        this._updateStylePickerUI();
     }
 
     focusSingleChain(chainId) {
@@ -2091,6 +2283,138 @@ export class Viewer3D {
         this.viewer.render();
     }
 
+    highlightAuthorResidues(chainMapping, pdbId = null) {
+        if (!this.currentRunId || !pdbId) {
+            this.highlightResidues(chainMapping);
+            return;
+        }
+        const target = this.structures.find(s => s.pdbId === pdbId);
+        if (!target?.mustangChain) {
+            this.highlightResidues(chainMapping);
+            return;
+        }
+        const authorResidues = Object.values(chainMapping || {}).flat();
+        const alignedResidues = authorResidues
+            .map(r => this._alignedResiFor(target, r))
+            .filter(r => typeof r === 'number' && Number.isFinite(r));
+        this.highlightResidues({ [target.mustangChain]: alignedResidues });
+    }
+
+    soloStructurePair(pdbIdA, pdbIdB) {
+        if (!this.viewer || !this.currentRunId || this.structures.length < 2) return;
+        const keepSet = new Set([pdbIdA, pdbIdB]);
+        const targetHidden = this.structures
+            .filter(s => !keepSet.has(s.pdbId))
+            .map(s => `struct:${s.pdbId}:${s.mustangChain}`);
+
+        const alreadySoloed = targetHidden.length > 0 &&
+            targetHidden.length === this.hiddenKeys.size &&
+            targetHidden.every(k => this.hiddenKeys.has(k));
+
+        this.hiddenKeys.clear();
+        if (!alreadySoloed) {
+            targetHidden.forEach(k => this.hiddenKeys.add(k));
+        }
+
+        this._applyAllLoadedStyles();
+        this._renderHUD();
+        this.viewer.zoomTo();
+        this.viewer.render();
+        if (targetHidden.length > 0) {
+            showToast(
+                alreadySoloed
+                    ? 'Showing all superimposed structures.'
+                    : `Soloing ${pdbIdA} ↔ ${pdbIdB} in 3D (click cell again or Reset to show all).`,
+                'info'
+            );
+        }
+    }
+
+    drawResiduePairVector({ pdbId = null, resiA, resiB, isAuthorResi = false } = {}) {
+        if (!this.viewer || resiA == null || resiB == null) return;
+        const target = (pdbId && this.structures.find(s => s.pdbId === pdbId)) || this.structures[0];
+        if (!target) return;
+
+        const rA = isAuthorResi ? this._alignedResiFor(target, resiA) : resiA;
+        const rB = isAuthorResi ? this._alignedResiFor(target, resiB) : resiB;
+        const chain = this.currentRunId ? target.mustangChain : this._effectiveChainFor(target);
+
+        this._clearMeasurement();
+        this._applyAllLoadedStyles({ opacity: 0.3 });
+
+        const selA = chain ? { chain, resi: rA } : { resi: rA };
+        const selB = chain ? { chain, resi: rB } : { resi: rB };
+        this.viewer.addStyle(selA, { stick: { color: HIGHLIGHT_COLOR, radius: 0.38 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.5 } });
+        this.viewer.addStyle(selB, { stick: { color: '#06B6D4', radius: 0.38 }, sphere: { color: '#06B6D4', scale: 0.5 } });
+
+        const model = this.viewer.getModel?.();
+        const atomA = (model?.selectedAtoms?.({ ...selA, atom: 'CA' }) || model?.selectedAtoms?.(selA) || [])[0];
+        const atomB = (model?.selectedAtoms?.({ ...selB, atom: 'CA' }) || model?.selectedAtoms?.(selB) || [])[0];
+
+        if (atomA && atomB && typeof atomA.x === 'number' && typeof atomB.x === 'number') {
+            const dist = Math.hypot(atomA.x - atomB.x, atomA.y - atomB.y, atomA.z - atomB.z);
+            this.viewer.addLine?.({
+                start: { x: atomA.x, y: atomA.y, z: atomA.z },
+                end: { x: atomB.x, y: atomB.y, z: atomB.z },
+                color: HIGHLIGHT_COLOR,
+                dashed: true,
+            });
+            this.viewer.addLabel?.(`#${resiA} ↔ #${resiB}: ${dist.toFixed(1)} Å`, {
+                position: { x: (atomA.x + atomB.x) / 2, y: (atomA.y + atomB.y) / 2, z: (atomA.z + atomB.z) / 2 },
+                backgroundColor: '#111318',
+                backgroundOpacity: 0.88,
+                fontColor: '#F5F5F5',
+                fontSize: 11,
+                borderThickness: 0,
+            });
+        }
+        this.viewer.zoomTo({ or: [selA, selB] });
+        this.viewer.render();
+    }
+
+    spotlightChainInterface(chainA, chainB, contactsA = [], contactsB = [], pathogenicKeySet = new Set()) {
+        if (!this.viewer || !chainA || !chainB) return;
+        this._clearMeasurement();
+        this.viewer.setStyle({}, { cartoon: { color: '#4B5563', opacity: 0.18 } });
+        this.viewer.setStyle({ chain: chainA }, { cartoon: { color: '#8B5CF6', opacity: 0.72 } });
+        this.viewer.setStyle({ chain: chainB }, { cartoon: { color: '#06B6D4', opacity: 0.72 } });
+
+        const resiA = contactsA.map(c => c.resi).filter(Number.isFinite);
+        const resiB = contactsB.map(c => c.resi).filter(Number.isFinite);
+        const focus = [];
+
+        if (resiA.length > 0) {
+            const selA = { chain: chainA, resi: resiA };
+            this.viewer.addStyle(selA, { stick: { color: '#C4B5FD', radius: 0.3 } });
+            focus.push(selA);
+        }
+        if (resiB.length > 0) {
+            const selB = { chain: chainB, resi: resiB };
+            this.viewer.addStyle(selB, { stick: { color: '#67E8F9', radius: 0.3 } });
+            focus.push(selB);
+        }
+
+        this._overlayInterfacePathogenicHotspots(chainA, resiA, pathogenicKeySet);
+        this._overlayInterfacePathogenicHotspots(chainB, resiB, pathogenicKeySet);
+
+        if (focus.length > 0) {
+            this.viewer.zoomTo({ or: focus });
+        } else {
+            this.viewer.zoomTo({ or: [{ chain: chainA }, { chain: chainB }] });
+        }
+        this.viewer.render();
+    }
+
+    _overlayInterfacePathogenicHotspots(chain, residues, pathogenicKeySet) {
+        if (!pathogenicKeySet || pathogenicKeySet.size === 0) return;
+        const hits = residues.filter(r => pathogenicKeySet.has(`${chain}:${r}`) || pathogenicKeySet.has(String(r)));
+        if (hits.length === 0) return;
+        this.viewer.addStyle(
+            { chain, resi: hits },
+            { sphere: { color: '#EF4444', scale: 0.55, opacity: 0.95 }, stick: { color: '#EF4444', radius: 0.38 } }
+        );
+    }
+
     resetCartoonStyles() {
         if (!this.viewer) return;
         this._applyAllLoadedStyles();
@@ -2136,8 +2460,9 @@ export class Viewer3D {
             ownerStruct = this.structures.find(s => s.mustangChain === atom.chain) || ownerStruct;
         }
         const pdbId = ownerStruct?.pdbId || null;
+        const authorResi = ownerStruct ? this._authorResiFor(ownerStruct, atom.resi) : atom.resi;
         const sourceAtom = this.currentRunId && ownerStruct?.sourceChain && ownerStruct.sourceChain !== '?'
-            ? { ...atom, chain: ownerStruct.sourceChain }
+            ? { ...atom, chain: ownerStruct.sourceChain, resi: authorResi }
             : atom;
 
         renderResidueInspectorCard(card, {
@@ -2286,6 +2611,7 @@ export class Viewer3D {
         this.flexibilityScoresByPdbId = {};
         this.paeDomainColorsByPdbId = {};
         this.clinicalVariantTiersByPdbId = {};
+        this.residueMapsByPdbId = {};
         this.interactionMode = 'inspect';
         this.isSurfaceVisible = false;
         this.measurePoints = [];
@@ -2293,6 +2619,7 @@ export class Viewer3D {
         this.inspectLabelHandle = null;
         this._hideErrorBanner();
         this._hideInspectorOverlay();
+        this._hideEnsemblePlayer();
         this.exitStoryTour(false);
         if (this.isSpinning && this.viewer) {
             this.viewer.spin(false);

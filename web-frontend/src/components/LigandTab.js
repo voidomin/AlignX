@@ -1,4 +1,4 @@
-import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api';
+import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchVariantLandscape, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api';
 import { buildContactRow, render2DInteractionMap, isHydrophobicResidue } from '../utils/interactionRenderers';
 import { renderLigandPharmacologyInto } from '../utils/pharmacologyRenderers';
 import { renderRosettaTooltip } from '../utils/rosettaStone';
@@ -16,6 +16,7 @@ export class LigandTab {
         this.currentRunId = props.currentRunId;
         this.onResidueSelected = props.onResidueSelected;
         this.onLigandSelected = props.onLigandSelected;
+        this.onSpotlightInterface = props.onSpotlightInterface || null;
         this.onSwitchStructure = props.onSwitchStructure || null;
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
         this.ligandsList = [];
@@ -582,15 +583,46 @@ export class LigandTab {
 
         try {
             const pdbId = this.selectedPDBs[this.currentStructureIndex];
-            const data = await fetchInterface(pdbId, chainA, chainB, this.currentRunId);
-            this.renderInterfaceResults(data.interface);
+            const [data, varA, varB] = await Promise.all([
+                fetchInterface(pdbId, chainA, chainB, this.currentRunId),
+                fetchVariantLandscape(pdbId, chainA).catch(() => null),
+                fetchVariantLandscape(pdbId, chainB).catch(() => null),
+            ]);
+            const pathogenicHotspots = this._collectInterfacePathogenicHotspots(
+                data.interface,
+                varA?.variants,
+                varB?.variants
+            );
+            this.renderInterfaceResults(data.interface, pathogenicHotspots);
         } catch (err) {
             console.error("Failed to analyze interface:", err);
             results.innerHTML = `<div class="font-body-sm text-body-sm text-secondary py-2">Failed to analyze interface.</div>`;
         }
     }
 
-    renderInterfaceResults(interfaceData) {
+    _collectInterfacePathogenicHotspots(interfaceData, variantsA, variantsB) {
+        if (!interfaceData || interfaceData.error) return { keySet: new Set(), labels: [] };
+        const keySet = new Set();
+        const labels = [];
+        const scan = (chain, contacts, variants) => {
+            const perRes = variants?.per_residue || {};
+            (contacts || []).forEach(c => {
+                const bucket = perRes[String(c.resi)];
+                if (bucket?.tier !== 'pathogenic') return;
+                const key = `${chain}:${c.resi}`;
+                if (keySet.has(key)) return;
+                keySet.add(key);
+                const topLabel = bucket.top_variants?.[0]?.label;
+                labels.push(topLabel ? `${chain}:${c.resn || ''}${c.resi} (${topLabel})` : `${chain}:${c.resn || ''}${c.resi}`);
+            });
+        };
+        scan(interfaceData.chain_a, interfaceData.chain_a_contacts, variantsA);
+        scan(interfaceData.chain_b, interfaceData.chain_b_contacts, variantsB);
+        return { keySet, labels };
+    }
+
+    renderInterfaceResults(interfaceData, pathogenicHotspots = null) {
+        const hotspots = pathogenicHotspots || { keySet: new Set(), labels: [] };
         const results = this.element.querySelector('#interface-results');
         results.innerHTML = "";
 
@@ -602,11 +634,41 @@ export class LigandTab {
             return;
         }
 
+        const headerBar = document.createElement('div');
+        headerBar.className = 'flex flex-wrap items-center justify-between gap-2';
+
         const buriedBadge = document.createElement('span');
         buriedBadge.className = "font-label-sm text-label-sm text-secondary";
         buriedBadge.title = "Surface area that becomes solvent-inaccessible once these two chains bind - a larger value means a bigger, typically tighter-binding interface";
         buriedBadge.textContent = `Buried interface area: ${interfaceData.buried_area?.toFixed(1) ?? '--'} Å²`;
-        results.appendChild(buriedBadge);
+        headerBar.appendChild(buriedBadge);
+
+        if (this.onSpotlightInterface) {
+            const spotBtn = document.createElement('button');
+            spotBtn.type = 'button';
+            spotBtn.id = 'interface-spotlight-3d-btn';
+            spotBtn.className = 'btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm';
+            spotBtn.textContent = 'Spotlight Interface in 3D';
+            spotBtn.addEventListener('click', () => {
+                this.onSpotlightInterface(
+                    interfaceData.chain_a,
+                    interfaceData.chain_b,
+                    interfaceData.chain_a_contacts || [],
+                    interfaceData.chain_b_contacts || [],
+                    hotspots.keySet
+                );
+            });
+            headerBar.appendChild(spotBtn);
+        }
+        results.appendChild(headerBar);
+
+        if (hotspots.labels.length > 0) {
+            const alertBox = document.createElement('div');
+            alertBox.id = 'interface-pathogenic-alert';
+            alertBox.className = 'p-2.5 rounded-md bg-error/10 border border-error/35 font-body-sm text-[11px] text-error';
+            alertBox.textContent = `Pathogenic Interface Hotspot Alert: ${hotspots.labels.length} contact residue(s) carry documented ClinVar disease variants (${hotspots.labels.slice(0, 6).join(', ')}).`;
+            results.appendChild(alertBox);
+        }
 
         const buildContactTable = (title, contacts) => {
             const wrapper = document.createElement('div');

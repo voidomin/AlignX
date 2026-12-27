@@ -534,6 +534,32 @@ export async function fetchClinicalLandscape(pdbId, chain) {
     return fetchJson(buildUrl('/api/clinical-landscape', params), { headers: authHeaders() }, "Clinical landscape fetch failed");
 }
 
+export async function fetchGtexExpression(pdbId, chain) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
+    const params = { pdb_id: pdbId };
+    if (chain) params.chain = assertSafeSegment(chain, 'chain');
+    return fetchJson(buildUrl('/api/gtex-expression', params), { headers: authHeaders() }, "GTEx tissue expression fetch failed");
+}
+
+export async function fetchLiterature({ pdbId = null, chain = null, topic = null } = {}) {
+    const params = {};
+    if (pdbId) params.pdb_id = assertValidPdbId(pdbId, 'pdbId');
+    if (chain) params.chain = assertSafeSegment(chain, 'chain');
+    if (topic && String(topic).trim()) params.topic = String(topic).trim();
+    return fetchJson(buildUrl('/api/literature', params), { headers: authHeaders() }, "Literature fetch failed");
+}
+
+export async function fetchStrucmotifSearch(pdbId, chain, residues, rmsdCutoff = 1.5) {
+    pdbId = assertValidPdbId(pdbId, 'pdbId');
+    chain = assertSafeSegment(chain, 'chain');
+    const resStr = Array.isArray(residues) ? residues.join(',') : String(residues ?? '');
+    return fetchJson(
+        buildUrl('/api/strucmotif', { pdb_id: pdbId, chain, residues: resStr, rmsd_cutoff: rmsdCutoff }),
+        { headers: authHeaders() },
+        "3D structural motif search failed"
+    );
+}
+
 export async function fetchValidation(pdbId) {
     pdbId = assertValidPdbId(pdbId, 'pdbId');
     return fetchJson(buildUrl('/api/validation', { pdb_id: pdbId }), { headers: authHeaders() }, "Validation fetch failed");

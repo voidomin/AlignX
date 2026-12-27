@@ -4953,3 +4953,60 @@ def test_variant_landscape_and_resolve_variant_endpoints():
     assert body["resi"] == 6
     assert body["mature_peptide_offset"] is True
     assert "rs334" in body["resolution_note"]
+
+
+def test_gtex_literature_and_strucmotif_endpoints():
+    with patch(
+        "src.backend.api.annotation_aggregator._resolve_structure_accession",
+        new=AsyncMock(return_value="P00533"),
+    ), patch(
+        "src.backend.api.annotation_aggregator.fetch_uniprot_gene_and_sequence",
+        new=AsyncMock(return_value={"gene": "EGFR"}),
+    ), patch(
+        "src.backend.api.structural_intelligence_service.fetch_gtex_expression",
+        new=AsyncMock(
+            return_value={
+                "gene_symbol": "EGFR",
+                "gencode_id": "ENSG00000146648.20",
+                "tissue_count": 54,
+                "top_tissues": [
+                    {"tissue_id": "Lung", "tissue_name": "Lung", "median_tpm": 31.4}
+                ],
+            }
+        ),
+    ):
+        gtex = client.get("/api/gtex-expression?pdb_id=4RLT&chain=A")
+    assert gtex.status_code == 200
+    assert gtex.json()["expression"]["tissue_count"] == 54
+
+    bad_lit = client.get("/api/literature")
+    assert bad_lit.status_code == 400
+
+    with patch(
+        "src.backend.api.structural_intelligence_service.fetch_literature",
+        new=AsyncMock(
+            return_value={"query": "imatinib", "total_count": 10, "articles": []}
+        ),
+    ):
+        lit = client.get("/api/literature?topic=imatinib")
+    assert lit.status_code == 200
+    assert lit.json()["literature"]["query"] == "imatinib"
+
+    bad_motif = client.get("/api/strucmotif?pdb_id=1ACB&chain=E&residues=abc")
+    assert bad_motif.status_code == 400
+
+    with patch(
+        "src.backend.api.structural_intelligence_service.search_strucmotif",
+        new=AsyncMock(
+            return_value={
+                "pdb_id": "1ACB",
+                "chain": "E",
+                "residues": [57, 102, 195],
+                "total_count": 20,
+                "matches": [{"pdb_id": "1QRW", "score": 0.94, "title": "Chymotrypsin"}],
+            }
+        ),
+    ):
+        motif = client.get("/api/strucmotif?pdb_id=1ACB&chain=E&residues=57,102,195")
+    assert motif.status_code == 200
+    assert motif.json()["matches"][0]["pdb_id"] == "1QRW"

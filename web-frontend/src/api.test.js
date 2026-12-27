@@ -871,5 +871,18 @@ describe('api.js request-ID validation', () => {
         mockFetchOnce({ landscape: { accession: 'P00533' } });
         await fetchClinicalLandscape('AF-P00533-F1');
         expect(global.fetch.mock.calls[0][0]).toContain('/api/clinical-landscape?pdb_id=AF-P00533-F1');
+
+        const { fetchGtexExpression, fetchLiterature, fetchStrucmotifSearch } = await import('./api.js');
+        mockFetchOnce({ expression: { tissue_count: 54 } });
+        await fetchGtexExpression('4RLT', 'A');
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/gtex-expression?pdb_id=4RLT&chain=A');
+
+        mockFetchOnce({ literature: { articles: [] } });
+        await fetchLiterature({ pdbId: '4RLT', chain: 'A', topic: 'gefitinib' });
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/literature?pdb_id=4RLT&chain=A&topic=gefitinib');
+
+        mockFetchOnce({ matches: [] });
+        await fetchStrucmotifSearch('1ACB', 'E', [57, 102, 195]);
+        expect(global.fetch.mock.calls[0][0]).toContain('residues=57%2C102%2C195');
     });
 });

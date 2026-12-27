@@ -1,6 +1,7 @@
-import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api';
+import { fetchAnnotations, fetchContactMap, fetchDifferenceDistance, fetchMutationImpact, resolveVariantImpact, fetchVariantLandscape, fetchClinicalLandscape, fetchGtexExpression, fetchLiterature, fetchStrucmotifSearch, fetchPae, fetchFlexibility, submitDdgStabilityJob, submitInterproscanJob, pollJobUntilDone } from '../api';
 import { renderDomainList, renderGoTermList, renderFeatureList, renderCatalyticSiteList, renderFunctionSummary } from '../utils/annotationRenderers';
 import { renderVariantLandscapeInto, renderClinicalLandscapeInto } from '../utils/pharmacologyRenderers';
+import { renderGtexExpressionInto, renderLiteratureInto, renderStrucmotifMatchesInto } from '../utils/intelligenceRenderers';
 import { createInsightIconSvg } from '../utils/insightIcons';
 import { wireArrowKeyNavigation } from '../utils/tabKeyboardNav';
 import { escapeHtml } from '../escapeHtml';
@@ -108,12 +109,19 @@ export class AnalyticsTab {
     interproscanCache = {};
     variantLandscapeCache = {};
     clinicalLandscapeCache = {};
+    gtexExpressionCache = {};
+    literatureCache = {};
     _mutationBusy = false;
     _ddgBusy = false;
 
     constructor(props = {}) {
         this.onHighlightResidues = props.onHighlightResidues || (() => {});
+        this.onHighlightAuthorResidues = props.onHighlightAuthorResidues || null;
         this.onColorSchemeRequest = props.onColorSchemeRequest || null;
+        this.onDrawResiduePair = props.onDrawResiduePair || null;
+        this.onSoloStructurePair = props.onSoloStructurePair || null;
+        this.onPreviewHit = props.onPreviewHit || null;
+        this.onAddHit = props.onAddHit || null;
         this.onGoToWorkspace = props.onGoToWorkspace || (() => {});
         this._unsubscribeMode = onExperienceModeChange(() => {
             this._syncBiotechModeVisibility();
@@ -426,6 +434,65 @@ export class AnalyticsTab {
                             <div id="clinical-landscape-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
                         </div>
                     </details>
+
+                    <details id="analytics-gtex-disclosure" data-deep-dive-section data-biotech-panel class="group pt-3 border-t border-border-subtle">
+                        <summary class="flex items-center justify-between gap-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                            <span class="flex items-center gap-1.5 font-label-md text-label-md text-secondary group-hover:text-primary uppercase tracking-wider">
+                                <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-90">chevron_right</span>
+                                54-tissue baseline expression (GTEx v10)
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">Genomics</span>
+                        </summary>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="font-body-sm text-body-sm text-secondary">Quantitative median mRNA expression (TPM) across 54 healthy adult human tissues from GTEx Portal API V2.</span>
+                                <button id="gtex-expression-load-btn" type="button" class="btn-secondary px-3 py-1 rounded-md font-label-sm text-label-sm shrink-0">Load Tissue TPM</button>
+                            </div>
+                            <div id="gtex-expression-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
+                        </div>
+                    </details>
+
+                    <details id="analytics-strucmotif-disclosure" data-deep-dive-section data-biotech-panel class="group pt-3 border-t border-border-subtle">
+                        <summary class="flex items-center justify-between gap-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                            <span class="flex items-center gap-1.5 font-label-md text-label-md text-secondary group-hover:text-primary uppercase tracking-wider">
+                                <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-90">chevron_right</span>
+                                3D active-site motif search (RCSB StrucMotif)
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">3D Motif</span>
+                        </summary>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <span class="font-body-sm text-body-sm text-secondary">Discover unrelated PDB structures sharing the exact 3D sidechain geometry of 2–10 catalytic or pocket residues (e.g. Ser-His-Asp triad <span class="font-mono text-primary">57, 102, 195</span>):</span>
+                            <div class="flex items-end gap-2 flex-wrap">
+                                <label class="flex flex-col gap-1 flex-1 min-w-[180px] max-w-[260px]">
+                                    <span class="font-label-sm text-label-sm text-secondary">Author Residue Numbers</span>
+                                    <input id="strucmotif-residues-input" type="text" placeholder="e.g. 57, 102, 195" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-mono" />
+                                </label>
+                                <button id="strucmotif-autofill-btn" type="button" class="btn-secondary px-2.5 py-1.5 rounded-md font-label-sm text-label-sm" title="Auto-fill from M-CSA catalytic residues if available">Use Catalytic Sites</button>
+                                <button id="strucmotif-search-btn" type="button" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Search 3D Motif</button>
+                            </div>
+                            <div id="strucmotif-results-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
+                        </div>
+                    </details>
+
+                    <details id="analytics-literature-disclosure" data-deep-dive-section data-biotech-panel class="group pt-3 border-t border-border-subtle">
+                        <summary class="flex items-center justify-between gap-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                            <span class="flex items-center gap-1.5 font-label-md text-label-md text-secondary group-hover:text-primary uppercase tracking-wider">
+                                <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-90">chevron_right</span>
+                                Scientific literature &amp; preprints (Europe PMC)
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-surface border border-border-subtle font-mono text-[10px] text-muted shrink-0">Literature</span>
+                        </summary>
+                        <div class="flex flex-col gap-2.5 pt-3 pl-5">
+                            <div class="flex items-end gap-2 flex-wrap">
+                                <label class="flex flex-col gap-1 flex-1 min-w-[180px] max-w-[280px]">
+                                    <span class="font-label-sm text-label-sm text-secondary">Optional Topic / Ligand / Mutation Filter</span>
+                                    <input id="literature-topic-input" type="text" placeholder="e.g. resistance, inhibitor, E6V" class="bg-surface-raised border border-border rounded-md text-body-sm text-primary py-1.5 px-3 focus:outline-none focus:border-accent font-body-sm" />
+                                </label>
+                                <button id="literature-search-btn" type="button" class="btn-secondary px-3 py-1.5 rounded-md font-label-md text-label-md">Find Papers</button>
+                            </div>
+                            <div id="literature-results-content" class="flex flex-col gap-2 font-body-sm text-body-sm text-secondary"></div>
+                        </div>
+                    </details>
                 </div>
             </div>
         `;
@@ -578,6 +645,10 @@ export class AnalyticsTab {
         });
         this.element.querySelector('#variant-landscape-load-btn')?.addEventListener('click', () => { void this.loadVariantLandscape(); });
         this.element.querySelector('#clinical-landscape-load-btn')?.addEventListener('click', () => { void this.loadClinicalLandscape(); });
+        this.element.querySelector('#gtex-expression-load-btn')?.addEventListener('click', () => { void this.loadGtexExpression(); });
+        this.element.querySelector('#strucmotif-autofill-btn')?.addEventListener('click', () => this.autofillCatalyticMotif());
+        this.element.querySelector('#strucmotif-search-btn')?.addEventListener('click', () => { void this.loadStrucmotifSearch(); });
+        this.element.querySelector('#literature-search-btn')?.addEventListener('click', () => { void this.loadContextualLiterature(); });
     }
 
     switchSubTab(key) {
@@ -652,6 +723,12 @@ export class AnalyticsTab {
         if (varContent) varContent.innerHTML = '';
         const clinContent = this.element.querySelector('#clinical-landscape-content');
         if (clinContent) clinContent.innerHTML = '';
+        const gtexContent = this.element.querySelector('#gtex-expression-content');
+        if (gtexContent) gtexContent.innerHTML = '';
+        const motifContent = this.element.querySelector('#strucmotif-results-content');
+        if (motifContent) motifContent.innerHTML = '';
+        const litContent = this.element.querySelector('#literature-results-content');
+        if (litContent) litContent.innerHTML = '';
     }
 
     updateResults(runId, figures, structuralStats, rmsfValues, insights, qualityMetrics, structures) {
@@ -665,6 +742,8 @@ export class AnalyticsTab {
             this.interproscanCache = {};
             this.variantLandscapeCache = {};
             this.clinicalLandscapeCache = {};
+            this.gtexExpressionCache = {};
+            this.literatureCache = {};
             this.annotationsLoading = false;
             this._annotationsToken += 1;
         }
@@ -838,19 +917,19 @@ export class AnalyticsTab {
             content.querySelectorAll('.domain-highlight-btn').forEach(btn => {
                 const domain = annotation.domains[Number(btn.dataset.domainIndex)];
                 if (domain?.highlight_chains) {
-                    btn.addEventListener('click', () => this.onHighlightResidues(domain.highlight_chains));
+                    btn.addEventListener('click', () => this._emitAuthorHighlight(domain.highlight_chains, selectedPdbId));
                 }
             });
             content.querySelectorAll('.ptm-highlight-btn').forEach(btn => {
                 const feature = ptmFeatures[Number(btn.dataset.featureIndex)];
                 if (feature?.highlight_chains) {
-                    btn.addEventListener('click', () => this.onHighlightResidues(feature.highlight_chains));
+                    btn.addEventListener('click', () => this._emitAuthorHighlight(feature.highlight_chains, selectedPdbId));
                 }
             });
             content.querySelectorAll('.feature-highlight-btn').forEach(btn => {
                 const feature = otherFeatures[Number(btn.dataset.featureIndex)];
                 if (feature?.highlight_chains) {
-                    btn.addEventListener('click', () => this.onHighlightResidues(feature.highlight_chains));
+                    btn.addEventListener('click', () => this._emitAuthorHighlight(feature.highlight_chains, selectedPdbId));
                 }
             });
             content.querySelectorAll('.feature-show-all-btn').forEach(btn => {
@@ -1001,7 +1080,7 @@ export class AnalyticsTab {
             btn.className = "font-label-sm text-label-sm text-accent hover:underline text-left";
             btn.textContent = 'Highlight in 3D';
             btn.setAttribute('aria-label', `Highlight mutated position ${data.uniprot_position ?? ''} in 3D viewer`.trim());
-            btn.addEventListener('click', () => this.onHighlightResidues(data.highlight_chains));
+            btn.addEventListener('click', () => this._emitAuthorHighlight(data.highlight_chains, data.pdb_id));
             resultDiv.appendChild(btn);
         }
     }
@@ -1042,6 +1121,14 @@ export class AnalyticsTab {
         }
         const direction = ddg >= 0 ? 'stabilizing' : 'destabilizing';
         resultDiv.textContent = `Predicted stability change (DDMut): ${ddg >= 0 ? '+' : ''}${ddg.toFixed(2)} kcal/mol (${direction})`;
+    }
+
+    _emitAuthorHighlight(chainMapping, pdbId) {
+        if (this.onHighlightAuthorResidues && pdbId) {
+            this.onHighlightAuthorResidues(chainMapping, pdbId);
+        } else {
+            this.onHighlightResidues(chainMapping);
+        }
     }
 
     _selectedAnnotationStructure() {
@@ -1095,7 +1182,7 @@ export class AnalyticsTab {
             if (this.variantLandscapeCache[cacheKey]) {
                 renderVariantLandscapeInto(varContainer, this.variantLandscapeCache[cacheKey], {
                     chain: struct.chain,
-                    onHighlightResidues: this.onHighlightResidues,
+                    onHighlightResidues: (mapping) => this._emitAuthorHighlight(mapping, struct.pdbId),
                     onColorAllVariants: this.onColorSchemeRequest,
                 });
             } else {
@@ -1129,7 +1216,7 @@ export class AnalyticsTab {
             this.variantLandscapeCache[cacheKey] = resp.variants;
             renderVariantLandscapeInto(container, resp.variants, {
                 chain: struct.chain,
-                onHighlightResidues: this.onHighlightResidues,
+                onHighlightResidues: (mapping) => this._emitAuthorHighlight(mapping, struct.pdbId),
                 onColorAllVariants: this.onColorSchemeRequest,
             });
         } catch (err) {
@@ -1160,6 +1247,108 @@ export class AnalyticsTab {
         } catch (err) {
             console.error('Failed to load clinical landscape:', err);
             container.textContent = err?.message || 'Failed to load clinical trials and drug data.';
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async loadGtexExpression() {
+        const struct = this._selectedAnnotationStructure();
+        const container = this.element?.querySelector('#gtex-expression-content');
+        const btn = this.element?.querySelector('#gtex-expression-load-btn');
+        if (!container) return;
+        if (!struct?.pdbId) {
+            container.textContent = 'Add a structure in the Workspace tab first.';
+            return;
+        }
+        const cacheKey = `${struct.pdbId}:${struct.chain || ''}`;
+        if (btn) btn.disabled = true;
+        container.textContent = 'Querying GTEx v10 54-tissue mRNA baseline…';
+        try {
+            const resp = await fetchGtexExpression(struct.pdbId, struct.chain);
+            this.gtexExpressionCache[cacheKey] = resp.expression;
+            renderGtexExpressionInto(container, resp.expression);
+        } catch (err) {
+            console.error('Failed to load GTEx expression:', err);
+            container.textContent = err?.message || 'Failed to load GTEx tissue expression.';
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    autofillCatalyticMotif() {
+        const struct = this._selectedAnnotationStructure();
+        const input = this.element?.querySelector('#strucmotif-residues-input');
+        const container = this.element?.querySelector('#strucmotif-results-content');
+        if (!input || !struct) return;
+        const ann = this.annotationsCache[struct.pdbId];
+        const sites = ann?.catalytic_sites || [];
+        const residues = sites
+            .map(s => Number.parseInt(s.resi ?? s.residue_number ?? s.position, 10))
+            .filter(Number.isFinite)
+            .slice(0, 6);
+        if (residues.length >= 2) {
+            input.value = residues.join(', ');
+            if (container) container.textContent = `Filled ${residues.length} catalytic residues from M-CSA.`;
+        } else if (container) {
+            container.textContent = 'No ≥2 M-CSA catalytic site numbers cached for this structure — enter 2–10 residue numbers manually.';
+        }
+    }
+
+    async loadStrucmotifSearch() {
+        const struct = this._selectedAnnotationStructure();
+        const input = this.element?.querySelector('#strucmotif-residues-input');
+        const container = this.element?.querySelector('#strucmotif-results-content');
+        const btn = this.element?.querySelector('#strucmotif-search-btn');
+        if (!container) return;
+        if (!struct?.pdbId || !struct?.chain) {
+            container.textContent = 'Select an experimentally solved 4-character PDB entry with a chain first.';
+            return;
+        }
+        const tokens = (input?.value || '')
+            .split(/[\s,;]+/)
+            .map(t => Number.parseInt(t, 10))
+            .filter(n => Number.isInteger(n) && n > 0);
+        if (tokens.length < 2) {
+            container.textContent = 'Enter at least 2 positive author residue numbers (e.g. 57, 102, 195).';
+            return;
+        }
+
+        if (btn) btn.disabled = true;
+        container.textContent = 'Searching RCSB PDB for 3D structural motif matches…';
+        try {
+            const resp = await fetchStrucmotifSearch(struct.pdbId, struct.chain, tokens);
+            renderStrucmotifMatchesInto(container, resp, {
+                onPreviewHit: this.onPreviewHit,
+                onAddHit: this.onAddHit,
+            });
+        } catch (err) {
+            console.error('Failed to search 3D structural motif:', err);
+            container.textContent = err?.message || '3D structural motif search failed.';
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async loadContextualLiterature() {
+        const struct = this._selectedAnnotationStructure();
+        const topic = (this.element?.querySelector('#literature-topic-input')?.value || '').trim();
+        const container = this.element?.querySelector('#literature-results-content');
+        const btn = this.element?.querySelector('#literature-search-btn');
+        if (!container) return;
+        if (!struct?.pdbId && !topic) {
+            container.textContent = 'Select a structure or enter a topic keyword first.';
+            return;
+        }
+
+        if (btn) btn.disabled = true;
+        container.textContent = 'Searching Europe PMC for landmark & open-access papers…';
+        try {
+            const resp = await fetchLiterature({ pdbId: struct?.pdbId, chain: struct?.chain, topic });
+            renderLiteratureInto(container, resp.literature);
+        } catch (err) {
+            console.error('Failed to load literature:', err);
+            container.textContent = err?.message || 'Failed to load scientific literature.';
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -1524,14 +1713,43 @@ export class AnalyticsTab {
             listCard.classList.remove('hidden');
             listContainer.innerHTML = "";
             this.ramachandranStats.outliers_list.forEach(item => {
-                const chip = document.createElement('span');
-                chip.className = "px-1.5 py-0.5 rounded-md bg-surface-raised border border-border-subtle text-error font-mono text-[10px]";
-                chip.innerText = item;
-                listContainer.appendChild(chip);
+                listContainer.appendChild(this._buildRamachandranOutlierChip(item));
             });
         } else {
             listCard.classList.add('hidden');
         }
+    }
+
+    _buildRamachandranOutlierChip(item) {
+        const parsed = this._parseOutlierLabel(item);
+        if (!parsed) {
+            const chip = document.createElement('span');
+            chip.className = "px-1.5 py-0.5 rounded-md bg-surface-raised border border-border-subtle text-error font-mono text-[10px]";
+            chip.innerText = item;
+            return chip;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = "ramachandran-outlier-chip px-1.5 py-0.5 rounded-md bg-surface-raised border border-border-subtle hover:border-error text-error font-mono text-[10px] cursor-pointer transition-colors";
+        btn.textContent = item;
+        btn.title = `Click to zoom to ${item} in 3D`;
+        btn.addEventListener('click', () => {
+            this.onHighlightResidues({ [parsed.chain]: [parsed.resi] });
+        });
+        return btn;
+    }
+
+    _parseOutlierLabel(raw) {
+        const str = String(raw || '').trim();
+        const parenMatch = /^[a-z]{3}(-?\d+)\s*\(Chain\s+([a-z0-9]+)\)$/i.exec(str);
+        if (parenMatch) {
+            return { resi: Number.parseInt(parenMatch[1], 10), chain: parenMatch[2] };
+        }
+        const colonMatch = /^([a-z0-9]+):[a-z]{3}(-?\d+)$/i.exec(str);
+        if (colonMatch) {
+            return { chain: colonMatch[1], resi: Number.parseInt(colonMatch[2], 10) };
+        }
+        return null;
     }
 
     renderSecondaryStructureSection() {
@@ -1621,9 +1839,15 @@ export class AnalyticsTab {
         });
     }
 
-    _plotSafe(div, traces, layout) {
+    _plotSafe(div, traces, layout, onPointClick = null) {
         if (!div || typeof Plotly === 'undefined') return false;
         Plotly.newPlot(div, traces, layout, { responsive: true, displayModeBar: false });
+        if (onPointClick && typeof div.on === 'function') {
+            div.on('plotly_click', (evt) => {
+                const pt = evt?.points?.[0];
+                if (pt) onPointClick(pt);
+            });
+        }
         return true;
     }
 
@@ -1676,7 +1900,16 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
         };
 
-        this._plotSafe(rmsfDiv, [trace], layout);
+        this._plotSafe(rmsfDiv, [trace], layout, (pt) => {
+            const col = Number.parseInt(pt.x, 10);
+            if (!Number.isFinite(col) || col < 1) return;
+            const mapping = {};
+            this.structures.forEach((_, idx) => {
+                mapping[String.fromCodePoint(65 + idx)] = [col];
+            });
+            if (Object.keys(mapping).length === 0) mapping.A = [col];
+            this.onHighlightResidues(mapping);
+        });
     }
 
     renderRmsdHeatmap() {
@@ -1699,7 +1932,13 @@ export class AnalyticsTab {
             plot_bgcolor: 'rgba(0,0,0,0)',
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" }
         };
-        this._plotSafe(heatmapDiv, this.heatmapFig.data, layout);
+        this._plotSafe(heatmapDiv, this.heatmapFig.data, layout, (pt) => {
+            const pdbA = String(pt.y || '');
+            const pdbB = String(pt.x || '');
+            if (pdbA && pdbB && pdbA !== pdbB && this.onSoloStructurePair) {
+                this.onSoloStructurePair(pdbA, pdbB);
+            }
+        });
     }
 
     // Contact map / difference-distance controls are only meaningful once
@@ -1811,7 +2050,14 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        this._plotSafe(div, [trace], layout);
+        const paePdbId = this.element.querySelector('#pae-pdb-select')?.value || null;
+        this._plotSafe(div, [trace], layout, (pt) => {
+            const resiA = Number.parseInt(pt.y, 10) + 1;
+            const resiB = Number.parseInt(pt.x, 10) + 1;
+            if (Number.isFinite(resiA) && Number.isFinite(resiB) && this.onDrawResiduePair) {
+                this.onDrawResiduePair({ pdbId: paePdbId, resiA, resiB, isAuthorResi: true });
+            }
+        });
     }
 
     // Unlike PAE (AlphaFold-only), GNM flexibility works for any structure
@@ -1886,7 +2132,14 @@ export class AnalyticsTab {
             showlegend: !!flexibility.b_factor,
             legend: { orientation: 'h', y: -0.22 },
         };
-        this._plotSafe(div, traces, layout);
+        const flexPdbId = this.element.querySelector('#flexibility-pdb-select')?.value || null;
+        const flexStruct = this.structures.find(s => s.pdbId === flexPdbId);
+        this._plotSafe(div, traces, layout, (pt) => {
+            const resi = Number.parseInt(pt.x, 10);
+            if (!Number.isFinite(resi)) return;
+            const chain = flexStruct?.chain || 'A';
+            this._emitAuthorHighlight({ [chain]: [resi] }, flexPdbId);
+        });
     }
 
     populateDiffNarrativeSelectors() {
@@ -2019,7 +2272,14 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        this._plotSafe(div, [trace], layout);
+        const contactPdbId = this.element.querySelector('#contact-map-pdb-select')?.value || null;
+        this._plotSafe(div, [trace], layout, (pt) => {
+            const resiA = Number.parseInt(pt.y, 10) + 1;
+            const resiB = Number.parseInt(pt.x, 10) + 1;
+            if (Number.isFinite(resiA) && Number.isFinite(resiB) && this.onDrawResiduePair) {
+                this.onDrawResiduePair({ pdbId: contactPdbId, resiA, resiB, isAuthorResi: false });
+            }
+        });
     }
 
     async loadDifferenceDistance() {
@@ -2076,7 +2336,14 @@ export class AnalyticsTab {
             font: { family: "Inter, sans-serif", size: 10, color: "#A79E8E" },
             yaxis: { autorange: 'reversed' },
         };
-        this._plotSafe(div, [trace], layout);
+        const diffPdbA = this.element.querySelector('#diff-distance-pdb-a-select')?.value || null;
+        this._plotSafe(div, [trace], layout, (pt) => {
+            const resiA = Number.parseInt(pt.y, 10) + 1;
+            const resiB = Number.parseInt(pt.x, 10) + 1;
+            if (Number.isFinite(resiA) && Number.isFinite(resiB) && this.onDrawResiduePair) {
+                this.onDrawResiduePair({ pdbId: diffPdbA, resiA, resiB, isAuthorResi: false });
+            }
+        });
     }
 
     renderPhyloTree() {

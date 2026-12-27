@@ -649,3 +649,21 @@ def test_run_full_pipeline_succeeds_end_to_end(mock_config, tmp_path):
     assert progress_calls[0] == (0.1, 1)
     assert progress_calls[-1] == (1.0, 4)
     mock_save_run.assert_called_once()
+
+
+def test_build_run_residue_maps_bidirectional_lookup(mock_config, tmp_path):
+    pdb_file = tmp_path / "3ug9.pdb"
+    pdb_file.write_text(
+        "ATOM      1  CA  GLY A 712       1.000   2.000   3.000  1.00 20.00           C\n"
+        "ATOM      2  CA  LYS A 715       4.000   5.000   6.000  1.00 20.00           C\n"
+    )
+    with patch(
+        "src.backend.coordinator.MustangRunner.check_installation",
+        return_value=(True, "ok"),
+    ):
+        coordinator = AnalysisCoordinator(mock_config)
+        maps = coordinator._build_run_residue_maps(
+            [pdb_file], {"3UG9": "A"}, remove_water=True, remove_heteroatoms=True
+        )
+    assert maps["3UG9"]["author_to_aligned"] == {"712": 1, "715": 2}
+    assert maps["3UG9"]["aligned_to_author"] == {"1": 712, "2": 715}

@@ -111,6 +111,13 @@ for how to actually use each one.
 | 78 | Whole-protein 3D Clinical Variant Hotspot Map (`Clinical variants (ClinVar)`) | SPA | [§2.14](#214-mutation-impact-mapping) |
 | 79 | Smart clinical variant resolver (`rsID`, 3-letter HGVS, `-Met1` mature offset) | SPA | [§2.14](#214-mutation-impact-mapping) |
 | 80 | One-click Discover → Compare superposition bridge | SPA | [§3](#3-discover-mode-structure-to-function) |
+| 81 | Exact Author ↔ Mustang Superposition residue coordinate mapper | SPA | [§2.2](#22-3d-structure-viewer) |
+| 82 | Bidirectional 2D Chart ↔ 3D Viewer click-to-fly brushing & pair soloing | SPA | [§2.10](#210-alignment-quality-metrics) |
+| 83 | Multi-model NMR Ensemble & Trajectory Scrubber + Bundle Cloud | SPA | [§2.2](#22-3d-structure-viewer) |
+| 84 | 3D Protein-Protein Interface Spotlight + ClinVar pathogenicity cross-check | SPA | [§2.11](#211-protein-protein-interfaces) |
+| 85 | RCSB 3D Active-Site Structural Motif Search (`strucmotif`) | SPA | [§2.12](#212-functional-annotation) |
+| 86 | Europe PMC Scientific Literature & `.bib` Citation Drawer | SPA | [§2.12](#212-functional-annotation) |
+| 87 | GTEx v10 Quantitative 54-Tissue mRNA Expression Baseline | SPA | [§2.12](#212-functional-annotation) |
 
 ---
 

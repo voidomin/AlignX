@@ -129,6 +129,9 @@ class App {
             },
             onResidueSelected: (structureIndex, chain, resi, alignedResi) => {
                 this.viewer3D.highlightResidue(structureIndex, chain, resi, alignedResi);
+            },
+            onSpotlightInterface: (chainA, chainB, contactsA, contactsB, pathogenicSet) => {
+                this.viewer3D.spotlightChainInterface(chainA, chainB, contactsA, contactsB, pathogenicSet);
             }
         });
 
@@ -139,7 +142,15 @@ class App {
         });
         this.analyticsTab = new AnalyticsTab({
             onHighlightResidues: (chainMapping) => this.viewer3D.highlightResidues(chainMapping),
+            onHighlightAuthorResidues: (chainMapping, pdbId) => this.viewer3D.highlightAuthorResidues(chainMapping, pdbId),
             onColorSchemeRequest: (scheme) => this.viewer3D.setColorScheme(scheme),
+            onDrawResiduePair: (opts) => this.viewer3D.drawResiduePairVector(opts),
+            onSoloStructurePair: (pdbA, pdbB) => this.viewer3D.soloStructurePair(pdbA, pdbB),
+            onPreviewHit: (pdbId, chainId) => {
+                void this.viewer3D.loadSingleStructure(pdbId, chainId);
+                void this._refreshStandaloneLigands(pdbId);
+            },
+            onAddHit: (pdbId, chainId) => this.addHitWithChain(pdbId, chainId),
             onGoToWorkspace: () => this.switchTab('workspace')
         });
         this.clustersTab = new ClustersTab({
@@ -687,7 +698,8 @@ class App {
                 results.id,
                 this.selectedPDBs,
                 this.chainSelections,
-                results.rmsd_df
+                results.rmsd_df,
+                results.residue_maps
             );
 
             // Fetch Ligands for the first structure by default; LigandTab can
@@ -803,7 +815,8 @@ class App {
             run.id,
             this.selectedPDBs,
             this.chainSelections,
-            this.rmsdDf
+            this.rmsdDf,
+            metadata.results?.residue_maps || null
         );
 
         // Load metadata chains asynchronously

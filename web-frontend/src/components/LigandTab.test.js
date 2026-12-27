@@ -8,12 +8,13 @@ vi.mock('../api.js', () => ({
     fetchInterface: vi.fn(),
     fetchLigandInfo: vi.fn(),
     fetchLigandPharmacology: vi.fn().mockResolvedValue(null),
+    fetchVariantLandscape: vi.fn().mockResolvedValue(null),
     fetchPockets: vi.fn(),
     submitPrankwebJob: vi.fn(),
     pollJobUntilDone: vi.fn(),
 }));
 
-import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api.js';
+import { fetchInteractions, fetchLigands, fetchChains, fetchInterface, fetchLigandInfo, fetchLigandPharmacology, fetchVariantLandscape, fetchPockets, submitPrankwebJob, pollJobUntilDone } from '../api.js';
 
 function makeTab(overrides = {}) {
     return new LigandTab({
@@ -828,6 +829,49 @@ describe('LigandTab', () => {
             expect(pharm.classList.contains('hidden')).toBe(false);
             expect(pharm.textContent).toContain('ADMET & Drug-Likeness Scorecard');
             expect(pharm.textContent).toContain('446.9');
+        });
+
+        it('spotlights protein-protein interface in 3D and flags pathogenic ClinVar interface hotspots', async () => {
+            const onSpotlightInterface = vi.fn();
+            fetchChains.mockResolvedValue({ chains: { '4HHB': { chains: [{ id: 'A' }, { id: 'B' }] } } });
+            fetchInterface.mockResolvedValue({
+                interface: {
+                    chain_a: 'A',
+                    chain_b: 'B',
+                    buried_area: 842.5,
+                    chain_a_contacts: [{ resn: 'HIS', chain: 'A', resi: 103, distance: 3.1, type: 'H-Bond' }],
+                    chain_b_contacts: [{ resn: 'GLU', chain: 'B', resi: 6, distance: 3.4, type: 'Salt Bridge' }],
+                },
+            });
+            fetchVariantLandscape
+                .mockResolvedValueOnce({ variants: { per_residue: {} } })
+                .mockResolvedValueOnce({
+                    variants: {
+                        per_residue: {
+                            6: { tier: 'pathogenic', top_variants: [{ label: 'E7V' }] },
+                        },
+                    },
+                });
+
+            const tab = makeTab({ selectedPDBs: ['4HHB'], onSpotlightInterface });
+            tab.render();
+            tab.availableChains = ['A', 'B'];
+            tab.renderInterfaceSection();
+
+            await tab.analyzeInterface();
+
+            const alertEl = tab.element.querySelector('#interface-pathogenic-alert');
+            expect(alertEl).not.toBeNull();
+            expect(alertEl.textContent).toContain('B:GLU6 (E7V)');
+
+            tab.element.querySelector('#interface-spotlight-3d-btn').click();
+            expect(onSpotlightInterface).toHaveBeenCalledWith(
+                'A',
+                'B',
+                expect.any(Array),
+                expect.any(Array),
+                expect.any(Set)
+            );
         });
     });
 });
