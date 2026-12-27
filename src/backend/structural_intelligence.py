@@ -166,23 +166,29 @@ def _merge_deduplicated_articles(
     return merged
 
 
+def _instance_matches_auth_chain(
+    inst: dict[str, Any], target_auth_chain: str
+) -> tuple[str, dict[str, int]] | None:
+    ids = inst.get("rcsb_polymer_entity_instance_container_identifiers") or {}
+    if ids.get("auth_asym_id") != target_auth_chain:
+        return None
+    asym_id = ids.get("asym_id")
+    seq_map = ids.get("auth_to_entity_poly_seq_mapping") or []
+    if not asym_id or not seq_map:
+        return None
+    lookup = {str(auth_val).strip(): idx + 1 for idx, auth_val in enumerate(seq_map)}
+    return str(asym_id), lookup
+
+
 def _extract_auth_to_label_map(
     gql_data: dict[str, Any], target_auth_chain: str
 ) -> tuple[str, dict[str, int]] | None:
     entry = (gql_data.get("data") or {}).get("entry") or {}
     for entity in entry.get("polymer_entities") or []:
         for inst in entity.get("polymer_entity_instances") or []:
-            ids = inst.get("rcsb_polymer_entity_instance_container_identifiers") or {}
-            if ids.get("auth_asym_id") != target_auth_chain:
-                continue
-            asym_id = ids.get("asym_id")
-            seq_map = ids.get("auth_to_entity_poly_seq_mapping") or []
-            if not asym_id or not seq_map:
-                continue
-            lookup = {
-                str(auth_val).strip(): idx + 1 for idx, auth_val in enumerate(seq_map)
-            }
-            return str(asym_id), lookup
+            matched = _instance_matches_auth_chain(inst, target_auth_chain)
+            if matched is not None:
+                return matched
     return None
 
 
@@ -222,7 +228,9 @@ class StructuralIntelligenceService:
             raw = self.cache_db.get_annotation_cache(cache_key, self.cache_ttl_days)
             return json.loads(raw) if raw is not None else None
         except Exception as e:
-            logger.warning(f"Intelligence cache read failed ({cache_key}): {e}")
+            logger.warning(
+                f"Intelligence cache read failed ({sanitize_for_log(cache_key)}): {e}"
+            )
             return None
 
     def _write_cache(self, cache_key: str, service: str, payload: Any) -> None:
@@ -231,7 +239,9 @@ class StructuralIntelligenceService:
         try:
             self.cache_db.set_annotation_cache(cache_key, service, json.dumps(payload))
         except Exception as e:
-            logger.warning(f"Intelligence cache write failed ({cache_key}): {e}")
+            logger.warning(
+                f"Intelligence cache write failed ({sanitize_for_log(cache_key)}): {e}"
+            )
 
     async def fetch_literature(
         self,
@@ -508,24 +518,30 @@ class StructuralIntelligenceService:
         return int(body.get("total_count") or 0), body.get("result_set") or []
 
     @staticmethod
-    async def _enrich_strucmotif_hits(
-        query_pdb_id: str,
-        raw_hits: list[dict[str, Any]],
-        client: httpx.AsyncClient,
-    ) -> list[dict[str, Any]]:
+    def _select_distinct_hit_ids(
+        query_pdb_id: str, raw_hits: list[dict[str, Any]], limit: int = 8
+    ) -> list[tuple[str, float]]:
         picked: list[tuple[str, float]] = []
         seen = {query_pdb_id}
         for item in raw_hits:
             if not isinstance(item, dict):
                 continue
             ident = str(item.get("identifier") or "").split("-")[0].upper()
-            if not ident or ident in seen or len(ident) != 4:
-                continue
-            seen.add(ident)
-            picked.append((ident, round(float(item.get("score") or 0.0), 3)))
-            if len(picked) >= 8:
-                break
+            if len(ident) == 4 and ident not in seen:
+                seen.add(ident)
+                picked.append((ident, round(float(item.get("score") or 0.0), 3)))
+                if len(picked) >= limit:
+                    break
+        return picked
 
+    @classmethod
+    async def _enrich_strucmotif_hits(
+        cls,
+        query_pdb_id: str,
+        raw_hits: list[dict[str, Any]],
+        client: httpx.AsyncClient,
+    ) -> list[dict[str, Any]]:
+        picked = cls._select_distinct_hit_ids(query_pdb_id, raw_hits)
         if not picked:
             return []
 

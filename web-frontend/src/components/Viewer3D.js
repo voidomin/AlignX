@@ -1909,48 +1909,7 @@ export class Viewer3D {
             }
             if (loadToken !== this._loadToken || !this.viewer) return false;
 
-            this._resetTransientViewerState();
-            this.hiddenKeys.clear();
-            this.currentRunId = null;
-            this.residueMapsByPdbId = {};
-            this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
-            this.rmsdDf = null;
-
-            this.viewer.clear();
-            const format = this._detectStructureFormat(pdbData);
-            const modelCount = this._countStructureModels(pdbData, format);
-            this.rawSinglePdbData = pdbData;
-            this.rawSingleFormat = format;
-            this.ensembleModelCount = modelCount;
-            this.ensembleFrameIndex = 0;
-            this.isEnsemblePlaying = false;
-            this.isEnsembleBundled = false;
-
-            if (modelCount > 1 && typeof this.viewer.addModelsAsFrames === 'function') {
-                this.viewer.addModelsAsFrames(pdbData, format);
-                this.viewer.setFrame?.(0);
-            } else {
-                this.viewer.addModel(pdbData, format);
-            }
-            this._inspectLoadedModelMetrics();
-            this._applyAllLoadedStyles();
-
-            this._wireClickHandler();
-            if (selectedChain && this.singleModelChains.includes(selectedChain)) {
-                this.viewer.zoomTo({ chain: selectedChain });
-            } else {
-                this.viewer.zoomTo();
-            }
-            this._initialCameraView = this.viewer.getView?.() || null;
-            this.viewer.render();
-            this._renderSingleStructureHUD(pdbId);
-            if (modelCount > 1) {
-                this._renderEnsemblePlayer();
-            } else {
-                this._hideEnsemblePlayer();
-            }
-            this._updateColorSchemePopoverUI();
-            this._updateStylePickerUI();
+            this._mountSingleModelData(pdbId, pdbData, selectedChain);
             await this._syncSchemeAfterLoad();
             return true;
         } catch (err) {
@@ -1966,6 +1925,50 @@ export class Viewer3D {
                 this._setLoadingOverlay(false);
             }
         }
+    }
+
+    _mountSingleModelData(pdbId, pdbData, selectedChain) {
+        this._resetTransientViewerState();
+        this.hiddenKeys.clear();
+        this.currentRunId = null;
+        this.residueMapsByPdbId = {};
+        this.structures = [{ pdbId, mustangChain: null, sourceChain: selectedChain, color: colorForIndex(0) }];
+        this.rmsdDf = null;
+
+        this.viewer.clear();
+        const format = this._detectStructureFormat(pdbData);
+        const modelCount = this._countStructureModels(pdbData, format);
+        this.rawSinglePdbData = pdbData;
+        this.rawSingleFormat = format;
+        this.ensembleModelCount = modelCount;
+        this.ensembleFrameIndex = 0;
+        this.isEnsemblePlaying = false;
+        this.isEnsembleBundled = false;
+
+        if (modelCount > 1 && typeof this.viewer.addModelsAsFrames === 'function') {
+            this.viewer.addModelsAsFrames(pdbData, format);
+            this.viewer.setFrame?.(0);
+        } else {
+            this.viewer.addModel(pdbData, format);
+        }
+        this._inspectLoadedModelMetrics();
+        this._applyAllLoadedStyles();
+        this._wireClickHandler();
+
+        const zoomSel = selectedChain && this.singleModelChains.includes(selectedChain)
+            ? { chain: selectedChain }
+            : undefined;
+        this.viewer.zoomTo(zoomSel);
+        this._initialCameraView = this.viewer.getView?.() || null;
+        this.viewer.render();
+        this._renderSingleStructureHUD(pdbId);
+        if (modelCount > 1) {
+            this._renderEnsemblePlayer();
+        } else {
+            this._hideEnsemblePlayer();
+        }
+        this._updateColorSchemePopoverUI();
+        this._updateStylePickerUI();
     }
 
     focusSingleChain(chainId) {

@@ -1741,11 +1741,11 @@ export class AnalyticsTab {
 
     _parseOutlierLabel(raw) {
         const str = String(raw || '').trim();
-        const parenMatch = /^[A-Za-z]{3}(-?\d+)\s*\(Chain\s+([A-Za-z0-9]+)\)$/i.exec(str);
+        const parenMatch = /^[a-z]{3}(-?\d+)\s*\(Chain\s+([a-z0-9]+)\)$/i.exec(str);
         if (parenMatch) {
             return { resi: Number.parseInt(parenMatch[1], 10), chain: parenMatch[2] };
         }
-        const colonMatch = /^([A-Za-z0-9]+):[A-Za-z]{3}(-?\d+)$/i.exec(str);
+        const colonMatch = /^([a-z0-9]+):[a-z]{3}(-?\d+)$/i.exec(str);
         if (colonMatch) {
             return { chain: colonMatch[1], resi: Number.parseInt(colonMatch[2], 10) };
         }

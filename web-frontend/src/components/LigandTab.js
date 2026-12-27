@@ -621,7 +621,8 @@ export class LigandTab {
         return { keySet, labels };
     }
 
-    renderInterfaceResults(interfaceData, pathogenicHotspots = { keySet: new Set(), labels: [] }) {
+    renderInterfaceResults(interfaceData, pathogenicHotspots = null) {
+        const hotspots = pathogenicHotspots || { keySet: new Set(), labels: [] };
         const results = this.element.querySelector('#interface-results');
         results.innerHTML = "";
 
@@ -654,18 +655,18 @@ export class LigandTab {
                     interfaceData.chain_b,
                     interfaceData.chain_a_contacts || [],
                     interfaceData.chain_b_contacts || [],
-                    pathogenicHotspots.keySet
+                    hotspots.keySet
                 );
             });
             headerBar.appendChild(spotBtn);
         }
         results.appendChild(headerBar);
 
-        if (pathogenicHotspots.labels.length > 0) {
+        if (hotspots.labels.length > 0) {
             const alertBox = document.createElement('div');
             alertBox.id = 'interface-pathogenic-alert';
             alertBox.className = 'p-2.5 rounded-md bg-error/10 border border-error/35 font-body-sm text-[11px] text-error';
-            alertBox.textContent = `Pathogenic Interface Hotspot Alert: ${pathogenicHotspots.labels.length} contact residue(s) carry documented ClinVar disease variants (${pathogenicHotspots.labels.slice(0, 6).join(', ')}).`;
+            alertBox.textContent = `Pathogenic Interface Hotspot Alert: ${hotspots.labels.length} contact residue(s) carry documented ClinVar disease variants (${hotspots.labels.slice(0, 6).join(', ')}).`;
             results.appendChild(alertBox);
         }
 
