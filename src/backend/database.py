@@ -73,12 +73,21 @@ class HistoryDatabase:
                         cached_at TEXT NOT NULL
                     )
                 """)
-                # Migration: add session_id column if missing (existing DBs)
-                try:
-                    cursor.execute("ALTER TABLE runs ADD COLUMN session_id TEXT")
-                    logger.info("Migrated runs table: added session_id column")
-                except sqlite3.OperationalError:
-                    pass  # Column already exists
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS run_results_blobs (
+                        run_id TEXT PRIMARY KEY,
+                        results_json TEXT NOT NULL
+                    )
+                """)
+                # Migration: add session_id and pinned columns if missing (existing DBs)
+                for col_sql in (
+                    "ALTER TABLE runs ADD COLUMN session_id TEXT",
+                    "ALTER TABLE runs ADD COLUMN pinned INTEGER DEFAULT 0",
+                ):
+                    try:
+                        cursor.execute(col_sql)
+                    except sqlite3.OperationalError:
+                        pass  # Column already exists
                 conn.commit()
         except Exception:
             logger.exception("Failed to initialize database")
@@ -111,14 +120,28 @@ class HistoryDatabase:
         try:
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             pdb_ids_json = json.dumps(pdb_ids)
-            metadata_json = json.dumps(metadata or {})
+            slim_meta = dict(metadata or {})
+            results_payload = slim_meta.pop("results", None)
+            if (
+                isinstance(results_payload, dict)
+                and "stats" in results_payload
+                and "stats" not in slim_meta
+            ):
+                slim_meta["stats"] = results_payload["stats"]
+            metadata_json = json.dumps(slim_meta)
 
             with sqlite3.connect(self.db_path, timeout=30) as conn:
                 cursor = conn.cursor()
+                cursor.execute("SELECT pinned FROM runs WHERE id = ?", (run_id,))
+                existing_row = cursor.fetchone()
+                pinned_val = (
+                    int(existing_row[0]) if existing_row and existing_row[0] else 0
+                )
+
                 cursor.execute(
                     """
-                    INSERT OR REPLACE INTO runs (id, timestamp, name, pdb_ids, status, result_path, metadata, session_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR REPLACE INTO runs (id, timestamp, name, pdb_ids, status, result_path, metadata, session_id, pinned)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         run_id,
@@ -129,8 +152,17 @@ class HistoryDatabase:
                         str(result_path),
                         metadata_json,
                         session_id,
+                        pinned_val,
                     ),
                 )
+                if results_payload is not None:
+                    cursor.execute(
+                        """
+                        INSERT OR REPLACE INTO run_results_blobs (run_id, results_json)
+                        VALUES (?, ?)
+                        """,
+                        (run_id, json.dumps(results_payload)),
+                    )
                 conn.commit()
 
             logger.info(
@@ -165,10 +197,10 @@ class HistoryDatabase:
                 cursor = conn.cursor()
 
                 if session_id:
-                    query = "SELECT * FROM runs WHERE session_id = ? ORDER BY timestamp DESC"
-                    params = (session_id,)
+                    query = "SELECT * FROM runs WHERE session_id = ? ORDER BY COALESCE(pinned, 0) DESC, timestamp DESC, rowid DESC"
+                    params: tuple[Any, ...] = (session_id,)
                 else:
-                    query = "SELECT * FROM runs ORDER BY timestamp DESC"
+                    query = "SELECT * FROM runs ORDER BY COALESCE(pinned, 0) DESC, timestamp DESC, rowid DESC"
                     params = ()
 
                 if limit:
@@ -178,15 +210,7 @@ class HistoryDatabase:
                 cursor.execute(query, params)
                 rows = cursor.fetchall()
 
-                runs = []
-                for row in rows:
-                    run = dict(row)
-                    run["pdb_ids"] = json.loads(run["pdb_ids"])
-                    run["metadata"] = (
-                        json.loads(run["metadata"]) if run["metadata"] else {}
-                    )
-                    runs.append(run)
-                return runs
+                return [self._hydrate_run_row(row) for row in rows]
         except Exception:
             logger.exception("Failed to retrieve runs")
             return []
@@ -225,28 +249,63 @@ class HistoryDatabase:
             "cache_size_mb": round(self.get_total_cache_size() / (1024 * 1024), 2),
         }
 
+    @staticmethod
+    def _hydrate_run_row(
+        row: sqlite3.Row, results_json: str | None = None
+    ) -> dict[str, Any]:
+        run = dict(row)
+        run.pop("results_json", None)
+        run["pdb_ids"] = json.loads(run["pdb_ids"])
+        run["pinned"] = bool(run.get("pinned"))
+        meta = json.loads(run["metadata"]) if run.get("metadata") else {}
+        if results_json is not None and "results" not in meta:
+            meta["results"] = json.loads(results_json)
+        run["metadata"] = meta
+        return run
+
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         """
-        Retrieve a specific run by ID.
+        Retrieve a specific run by ID, re-attaching its heavy results blob
+        from `run_results_blobs` when stored separately.
         """
         try:
             with sqlite3.connect(self.db_path, timeout=30) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
-                cursor.execute("SELECT * FROM runs WHERE id = ?", (run_id,))
+                cursor.execute(
+                    """
+                    SELECT r.*, b.results_json
+                    FROM runs r
+                    LEFT JOIN run_results_blobs b ON r.id = b.run_id
+                    WHERE r.id = ?
+                    """,
+                    (run_id,),
+                )
                 row = cursor.fetchone()
-
                 if row:
-                    run = dict(row)
-                    run["pdb_ids"] = json.loads(run["pdb_ids"])
-                    run["metadata"] = (
-                        json.loads(run["metadata"]) if run["metadata"] else {}
-                    )
-                    return run
+                    return self._hydrate_run_row(row, row["results_json"])
                 return None
         except Exception:
             logger.exception(f"Failed to retrieve run {sanitize_for_log(run_id)}")
             return None
+
+    def set_run_pinned(self, run_id: str, pinned: bool) -> bool:
+        """Pin or unpin a saved run so important reference runs stay at the
+        top of History lists."""
+        try:
+            with sqlite3.connect(self.db_path, timeout=30) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE runs SET pinned = ? WHERE id = ?",
+                    (1 if pinned else 0, run_id),
+                )
+                conn.commit()
+                return cursor.rowcount > 0
+        except Exception:
+            logger.exception(
+                f"Failed to update pinned flag for run {sanitize_for_log(run_id)}"
+            )
+            return False
 
     def update_run_notes(
         self,
@@ -292,10 +351,13 @@ class HistoryDatabase:
             return False
 
     def delete_run(self, run_id: str) -> bool:
-        """Delete a run from the database."""
+        """Delete a run and its detached results blob from the database."""
         try:
             with sqlite3.connect(self.db_path, timeout=30) as conn:
                 cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM run_results_blobs WHERE run_id = ?", (run_id,)
+                )
                 cursor.execute("DELETE FROM runs WHERE id = ?", (run_id,))
                 conn.commit()
             return True
@@ -317,33 +379,38 @@ class HistoryDatabase:
 
                 if session_id:
                     cursor.execute(
-                        "SELECT * FROM runs WHERE status = 'completed' AND session_id = ? ORDER BY timestamp DESC LIMIT 1",
+                        """
+                        SELECT r.*, b.results_json
+                        FROM runs r
+                        LEFT JOIN run_results_blobs b ON r.id = b.run_id
+                        WHERE r.status = 'completed' AND r.session_id = ?
+                        ORDER BY r.timestamp DESC, r.rowid DESC LIMIT 1
+                        """,
                         (session_id,),
                     )
                 else:
-                    cursor.execute(
-                        "SELECT * FROM runs WHERE status = 'completed' ORDER BY timestamp DESC LIMIT 1"
-                    )
+                    cursor.execute("""
+                        SELECT r.*, b.results_json
+                        FROM runs r
+                        LEFT JOIN run_results_blobs b ON r.id = b.run_id
+                        WHERE r.status = 'completed'
+                        ORDER BY r.timestamp DESC, r.rowid DESC LIMIT 1
+                        """)
 
                 row = cursor.fetchone()
-
                 if row:
-                    run = dict(row)
-                    run["pdb_ids"] = json.loads(run["pdb_ids"])
-                    run["metadata"] = (
-                        json.loads(run["metadata"]) if run["metadata"] else {}
-                    )
-                    return run
+                    return self._hydrate_run_row(row, row["results_json"])
                 return None
         except Exception:
             logger.exception("Failed to retrieve latest run")
             return None
 
     def clear_all_runs(self) -> bool:
-        """Clear all runs from the database."""
+        """Clear all runs and detached results blobs from the database."""
         try:
             with sqlite3.connect(self.db_path, timeout=30) as conn:
                 cursor = conn.cursor()
+                cursor.execute("DELETE FROM run_results_blobs")
                 cursor.execute("DELETE FROM runs")
                 conn.commit()
             return True
@@ -359,6 +426,10 @@ class HistoryDatabase:
         try:
             with sqlite3.connect(self.db_path, timeout=30) as conn:
                 cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM run_results_blobs WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)",
+                    (session_id,),
+                )
                 cursor.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
                 conn.commit()
             return True

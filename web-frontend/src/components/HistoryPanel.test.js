@@ -7,10 +7,11 @@ vi.mock('../api.js', () => ({
     deleteRun: vi.fn(),
     clearAllHistory: vi.fn(),
     updateRunNotes: vi.fn(),
+    updateRunPinned: vi.fn(),
     fetchRunsTrend: vi.fn(),
 }));
 
-import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, fetchRunsTrend } from '../api.js';
+import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, updateRunPinned, fetchRunsTrend } from '../api.js';
 
 function makeRun(id) {
     return { id, timestamp: '2026-01-01', pdb_ids: ['4RLT', '3UG9'], status: 'success' };
@@ -513,6 +514,38 @@ describe('HistoryPanel', () => {
             search.dispatchEvent(new Event('input'));
             expect(panel.element.querySelector('#history-runs-list').textContent).toContain('run_1');
             expect(panel.element.querySelector('#history-runs-list').textContent).not.toContain('run_2');
+        });
+
+        it('pins and unpins a run via updateRunPinned and reorders pinned runs to the top', async () => {
+            updateRunPinned.mockResolvedValue({ run_id: 'run_2', pinned: true });
+            fetchHistory.mockResolvedValue({
+                runs: [
+                    { ...makeRun('run_1'), timestamp: '2026-01-02T10:00:00Z', pinned: false },
+                    { ...makeRun('run_2'), timestamp: '2026-01-01T10:00:00Z', pinned: false },
+                ],
+                total: 2,
+            });
+            const onReloadRun = vi.fn();
+            const panel = new HistoryPanel({ onReloadRun });
+            panel.render();
+            await Promise.resolve();
+            await Promise.resolve();
+
+            const rowsBefore = panel.element.querySelectorAll('#history-runs-list > div');
+            expect(rowsBefore[0].querySelector('[data-field="id"]').textContent).toBe('run_1');
+            expect(rowsBefore[1].querySelector('.pin-run-btn').textContent).toBe('Pin');
+
+            rowsBefore[1].querySelector('.pin-run-btn').click();
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(updateRunPinned).toHaveBeenCalledWith('run_2', true);
+            expect(onReloadRun).not.toHaveBeenCalled();
+
+            const rowsAfter = panel.element.querySelectorAll('#history-runs-list > div');
+            expect(rowsAfter[0].querySelector('[data-field="id"]').textContent).toBe('run_2');
+            expect(rowsAfter[0].querySelector('[data-field="pinned-badge"]').classList.contains('hidden')).toBe(false);
+            expect(rowsAfter[0].querySelector('.pin-run-btn').textContent).toBe('Unpin');
         });
     });
 });

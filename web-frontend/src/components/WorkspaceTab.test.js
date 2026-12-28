@@ -1449,5 +1449,47 @@ describe('WorkspaceTab', () => {
             twoTab.render();
             expect(twoTab.element.querySelector('#workspace-parameters-disclosure').classList.contains('hidden')).toBe(false);
         });
+
+        it('switches to Detective Missions tab, launches a mission, and exports/imports session bundles', async () => {
+            const onStartMission = vi.fn();
+            const onExportSessionBundle = vi.fn();
+            const onImportSessionBundle = vi.fn().mockResolvedValue(undefined);
+
+            const emptyTab = makeTab({
+                onStartMission,
+                onExportSessionBundle,
+                onImportSessionBundle,
+            });
+            emptyTab.render();
+
+            // Save Session hidden when 0 proteins selected
+            expect(emptyTab.element.querySelector('#workspace-export-bundle-btn').classList.contains('hidden')).toBe(true);
+
+            // Switch to Detective Missions tab and click first mission card
+            const missionsPanel = emptyTab.element.querySelector('#workspace-detective-missions');
+            expect(missionsPanel.classList.contains('hidden')).toBe(true);
+            emptyTab.element.querySelector('#showcase-tab-missions').click();
+            expect(missionsPanel.classList.contains('hidden')).toBe(false);
+
+            const missionBtns = missionsPanel.querySelectorAll('.detective-mission-btn');
+            expect(missionBtns).toHaveLength(3);
+            missionBtns[0].click();
+            expect(onStartMission).toHaveBeenCalledWith(expect.objectContaining({ pdbId: '2HBS' }));
+
+            // Import session bundle via file input
+            const fileInput = emptyTab.element.querySelector('#workspace-import-bundle-input');
+            const mockFile = { text: vi.fn().mockResolvedValue('{"schema":"structscope.session.v1"}') };
+            Object.defineProperty(fileInput, 'files', { value: [mockFile], configurable: true });
+            fileInput.dispatchEvent(new Event('change'));
+            await flushAsync();
+            expect(onImportSessionBundle).toHaveBeenCalledWith('{"schema":"structscope.session.v1"}');
+
+            // Populate 1 protein -> Save Session becomes visible and clickable
+            emptyTab.updateState(['4RLT'], { '4RLT': 'A' }, {});
+            const saveBtn = emptyTab.element.querySelector('#workspace-export-bundle-btn');
+            expect(saveBtn.classList.contains('hidden')).toBe(false);
+            saveBtn.click();
+            expect(onExportSessionBundle).toHaveBeenCalledTimes(1);
+        });
     });
 });

@@ -2,6 +2,14 @@
 
 All notable changes to StructScope (formerly AlignX) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [4.3.0]
+
+Custom 3D Story Builder, Stateful View Permalinks, Portable `.structscope.json` Session Bundles, Protein Detective Mini-Missions, and History DB Slimming & Pinned Runs:
+- **Custom 3D Story Tour Builder (`Viewer3D.js`)**: added `Author Custom 3D Story` in `Viewer3D → Studio` opening a docked `#hud-story-builder` drawer where educators and scientists can frame 3D camera angles, pick representations/color schemes/surfaces, click residues, and `+ Capture 3D Chapter` with custom titles and teaching notes, then `Play Tour` immediately or share via `Copy Tour Link`.
+- **Stateful 3D View Permalinks (`?view=...`) & Portable `.structscope.json` Session Bundles (`sessionBundle.js`)**: added UTF-8 base64url 3D state encoding/decoding (`Copy 3D View Link` in `Viewer3D → Studio`, combinable with `?shared_run=<id>`) plus zero-account `Save Session` / `Open Session` `.structscope.json` (`structscope.session.v1`) workspace export and import restoring structures, chain selections, 3D camera/style/color/surface state, and custom Story Tours.
+- **Interactive "Protein Detective" Mini-Missions (`proteinMissions.js`)**: added a 3rd `Detective Missions (3)` tab in `Workspace → Explore Showcase` featuring 3 hands-on, auto-verifying 3D challenges (*Find the Sickle-Cell Brick* on `2HBS`, *Measure the Caffeine Brain Lock* on `3RFM`, and *See Every Atom & Skin of a Plant Shield* on `1CRN`) with live event verification across style, color scheme, surface, residue inspection, and 3D distance ruler actions, optional `Show 3D Hint`, and completion badges.
+- **History DB Storage Slimming & Pinned Runs (`database.py`, `/api/history/{run_id}/pin`, `HistoryPanel.js`)**: offloaded multi-megabyte `metadata["results"]` blobs into a dedicated `run_results_blobs` SQLite table while preserving summary `stats` on `runs.metadata` and seamlessly re-hydrating via `LEFT JOIN` on `get_run` / `get_latest_run`, alongside a new `pinned` flag ordering pinned runs first in `HistoryPanel` with one-click `Pin` / `Unpin` controls.
+
 ## [4.2.0]
 
 3D Structural Depth, Active-Site Motif Search, NMR Ensemble Player, 2D-to-3D Brushing, Literature & GTEx 54-Tissue Suite:

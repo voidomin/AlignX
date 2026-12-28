@@ -5010,3 +5010,29 @@ def test_gtex_literature_and_strucmotif_endpoints():
         motif = client.get("/api/strucmotif?pdb_id=1ACB&chain=E&residues=57,102,195")
     assert motif.status_code == 200
     assert motif.json()["matches"][0]["pdb_id"] == "1QRW"
+
+
+def test_update_run_pin_endpoint_handles_200_403_and_404():
+    with patch("src.backend.api.history_db.get_run", return_value=None):
+        missing = client.put("/api/history/run_missing/pin", json={"pinned": True})
+    assert missing.status_code == 404
+
+    with patch(
+        "src.backend.api.history_db.get_run",
+        return_value={"id": "run_1", "session_id": "owner_sess"},
+    ):
+        forbidden = client.put(
+            "/api/history/run_1/pin?session_id=other_sess", json={"pinned": True}
+        )
+    assert forbidden.status_code == 403
+
+    with patch(
+        "src.backend.api.history_db.get_run",
+        return_value={"id": "run_1", "session_id": None},
+    ), patch(
+        "src.backend.api.history_db.set_run_pinned", return_value=True
+    ) as mock_pin:
+        ok = client.put("/api/history/run_1/pin", json={"pinned": True})
+    assert ok.status_code == 200
+    assert ok.json() == {"run_id": "run_1", "pinned": True}
+    mock_pin.assert_called_once_with("run_1", True)
