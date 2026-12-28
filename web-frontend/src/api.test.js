@@ -884,5 +884,13 @@ describe('api.js request-ID validation', () => {
         mockFetchOnce({ matches: [] });
         await fetchStrucmotifSearch('1ACB', 'E', [57, 102, 195]);
         expect(global.fetch.mock.calls[0][0]).toContain('residues=57%2C102%2C195');
+
+        const { updateRunPinned } = await import('./api.js');
+        mockFetchOnce({ run_id: 'run_1', pinned: true });
+        const pinRes = await updateRunPinned('run_1', true);
+        expect(pinRes).toEqual({ run_id: 'run_1', pinned: true });
+        expect(global.fetch.mock.calls[0][0]).toContain('/api/history/run_1/pin');
+        expect(global.fetch.mock.calls[0][1].method).toBe('PUT');
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({ pinned: true });
     });
 });

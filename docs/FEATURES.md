@@ -118,6 +118,10 @@ for how to actually use each one.
 | 85 | RCSB 3D Active-Site Structural Motif Search (`strucmotif`) | SPA | [§2.12](#212-functional-annotation) |
 | 86 | Europe PMC Scientific Literature & `.bib` Citation Drawer | SPA | [§2.12](#212-functional-annotation) |
 | 87 | GTEx v10 Quantitative 54-Tissue mRNA Expression Baseline | SPA | [§2.12](#212-functional-annotation) |
+| 88 | Custom 3D Story Tour Builder (`+ Capture 3D Chapter`, live preview & permalink sharing) | SPA | [§2.2](#22-3d-structure-viewer) |
+| 89 | Stateful 3D View Permalinks (`?view=...`) & Portable `.structscope.json` Session Bundles | SPA | [§2.8](#28-history-log--share-links) |
+| 90 | Interactive "Protein Detective" Mini-Missions (`2HBS`, `3RFM`, `1CRN`) | SPA | [§2.2](#22-3d-structure-viewer) |
+| 91 | History SQLite `run_results_blobs` storage slimming & Pinned Runs (`PUT /api/history/{id}/pin`) | Both | [§2.8](#28-history-log--share-links) |
 
 ---
 

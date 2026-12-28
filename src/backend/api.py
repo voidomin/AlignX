@@ -3822,6 +3822,45 @@ def update_run_notes(
     return {"run_id": run_id, "notes": body.notes, "tags": body.tags}
 
 
+class RunPinUpdate(BaseModel):
+    pinned: bool
+
+
+@app.put(
+    "/api/history/{run_id}/pin",
+    tags=["History"],
+    responses={
+        400: {"description": "Invalid run_id"},
+        403: {"description": "Run belongs to a different session"},
+        404: {"description": "Run not found in the history database"},
+    },
+)
+def update_run_pin(
+    run_id: str,
+    body: RunPinUpdate,
+    session_id: Annotated[str | None, Query()] = None,
+):
+    """
+    Pin or unpin a saved run so important benchmarks and reference runs stay
+    anchored at the top of `/api/history`.
+    """
+    _safe_segment(run_id, "run_id")
+    _safe_segment(session_id, "session_id")
+
+    run = history_db.get_run(run_id)
+    if not run:
+        raise HTTPException(
+            status_code=404, detail=f"Run {run_id} not found in history database."
+        )
+    if run.get("session_id") and run["session_id"] != session_id:
+        raise HTTPException(
+            status_code=403, detail="This run belongs to a different session."
+        )
+
+    history_db.set_run_pinned(run_id, body.pinned)
+    return {"run_id": run_id, "pinned": bool(body.pinned)}
+
+
 @app.delete("/api/history", tags=["History"])
 def clear_history(session_id: Annotated[str | None, Query()] = None):
     """

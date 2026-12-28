@@ -382,6 +382,15 @@ export async function updateRunNotes(runId, { notes, tags } = {}) {
     }, "Failed to update run notes");
 }
 
+export async function updateRunPinned(runId, pinned) {
+    runId = assertSafeSegment(runId, 'runId');
+    return fetchJson(buildUrl(`/api/history/${runId}/pin`), {
+        method: 'PUT',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pinned: Boolean(pinned) }),
+    }, "Failed to update run pin status");
+}
+
 export async function clearAllHistory() {
     return fetchJson(buildUrl('/api/history'), { method: 'DELETE', headers: authHeaders() }, "Failed to clear history");
 }

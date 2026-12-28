@@ -16,6 +16,13 @@ import { showDesktopModal } from './components/DesktopModal';
 import { showGlossaryModal } from './utils/rosettaStone';
 import { showToast, showConfirmDialog } from './utils/toast';
 import {
+    decodeViewStateParam,
+    buildViewPermalink,
+    serializeSessionBundle,
+    parseSessionBundle,
+    downloadSessionBundleFile,
+} from './utils/sessionBundle';
+import {
     fetchChains,
     runAlignment,
     pollJobUntilDone,
@@ -79,6 +86,7 @@ class App {
                 void this.addPDB(pdbId);
             },
             onFetchClinvar: (pdbId, chain, resi, mutant) => fetchMutationImpact(pdbId, chain, resi, mutant),
+            onCopyViewPermalink: () => { void this.copyCurrentViewPermalink(); },
         });
 
         this.workspaceTab = new WorkspaceTab({
@@ -108,6 +116,11 @@ class App {
             onStartStoryTour: (tour) => {
                 void this.startStoryTour(tour);
             },
+            onStartMission: (mission) => {
+                void this.startDetectiveMission(mission);
+            },
+            onExportSessionBundle: () => this.exportSessionBundle(),
+            onImportSessionBundle: (jsonText) => this.importSessionBundle(jsonText),
             isSharedView: this.isSharedView
         });
 
@@ -269,8 +282,93 @@ class App {
             // fetching metadata for them first.
             void this.loadSharedRun();
         } else {
-            void this.loadChainsMetadata();
+            void this._initializeWorkspaceFromUrlOrDefaults();
         }
+    }
+
+    async _initializeWorkspaceFromUrlOrDefaults() {
+        const viewParam = new URLSearchParams(window.location.search).get('view');
+        const decoded = viewParam ? decodeViewStateParam(viewParam) : null;
+        if (decoded?.pdbs?.length) {
+            this.selectedPDBs = decoded.pdbs.slice(0, this.maxProteins);
+            this.chainSelections = decoded.chains || {};
+            this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+        }
+        const ok = await this.loadChainsMetadata();
+        if (ok) {
+            this.syncViewerToStructureCount(this.selectedPDBs[0]);
+            if (decoded) {
+                await this.viewer3D.applyViewerStateSnapshot(decoded);
+            }
+        }
+    }
+
+    async copyCurrentViewPermalink() {
+        const snap = this.viewer3D.getViewerStateSnapshot();
+        const link = buildViewPermalink(
+            { ...snap, pdbs: [...this.selectedPDBs], chains: { ...this.chainSelections } },
+            this.currentRunId
+        );
+        try {
+            if (!navigator?.clipboard?.writeText) throw new Error('Clipboard unavailable');
+            await navigator.clipboard.writeText(link);
+            showToast('Copied 3D View permalink to clipboard!', 'success');
+        } catch {
+            showToast('Could not copy permalink to clipboard.', 'error');
+        }
+        return link;
+    }
+
+    exportSessionBundle() {
+        const snap = this.viewer3D.getViewerStateSnapshot();
+        const json = serializeSessionBundle({
+            selectedPDBs: this.selectedPDBs,
+            chainSelections: this.chainSelections,
+            currentRunId: this.currentRunId,
+            viewerState: snap,
+            customTour: snap.customTour,
+        });
+        const prefix = this.selectedPDBs[0] || 'structscope_session';
+        downloadSessionBundleFile(json, prefix);
+        showToast('Exported portable .structscope.json session bundle.', 'success');
+    }
+
+    async importSessionBundle(jsonText) {
+        const bundle = parseSessionBundle(jsonText);
+        const pdbs = bundle.selectedPDBs.length > 0
+            ? bundle.selectedPDBs
+            : [bundle.customTour.pdbId];
+        this.selectedPDBs = pdbs.slice(0, this.maxProteins);
+        this.chainSelections = bundle.chainSelections || {};
+        this.clearRunResults();
+        this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+        this.switchTab('workspace');
+        const ok = await this.loadChainsMetadata(this.selectedPDBs);
+        if (!ok) return;
+        const singleId = bundle.customTour?.pdbId || this.selectedPDBs[0];
+        await this.viewer3D.loadSingleStructure(singleId, this.chainSelections[singleId]);
+        if (bundle.viewerState || bundle.customTour) {
+            await this.viewer3D.applyViewerStateSnapshot({
+                ...(bundle.viewerState || {}),
+                customTour: bundle.customTour || bundle.viewerState?.customTour || null,
+            });
+        }
+        showToast(`Restored session (${this.selectedPDBs.join(', ')}).`, 'success');
+    }
+
+    async startDetectiveMission(mission) {
+        if (!mission?.pdbId) return;
+        this.clearRunResults();
+        if (!this.selectedPDBs.includes(mission.pdbId)) {
+            this.selectedPDBs = [mission.pdbId];
+            this.chainSelections = {};
+            this.workspaceTab.updateState(this.selectedPDBs, this.chainSelections, this.pdbMetadata);
+            const ok = await this.loadChainsMetadata([mission.pdbId]);
+            if (!ok) return;
+        }
+        this.switchTab('workspace');
+        await this.viewer3D.startDetectiveMission(mission);
+        void this._refreshStandaloneLigands(mission.pdbId);
     }
 
     _handleShortcutKey(e, tabKeys) {

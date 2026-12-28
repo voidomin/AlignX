@@ -43,6 +43,8 @@ function makeMockViewer() {
         setFrame: vi.fn(),
         animate: vi.fn(),
         stopAnimate: vi.fn(),
+        getView: vi.fn(() => [10, 20, 30, 1, 0, 0, 0, 1]),
+        setView: vi.fn(),
     };
 }
 
@@ -1677,6 +1679,81 @@ describe('Viewer3D', () => {
             ensembleBar.querySelector('#ensemble-bundle-btn').click();
             expect(v.isEnsembleBundled).toBe(true);
             expect(mockViewer.addModels).toHaveBeenCalled();
+        });
+
+        it('authors custom 3D story chapters, snapshots/hydrates 3D state, copies view link, and auto-verifies Detective Missions', async () => {
+            const v = makeViewer();
+            const onCopyViewPermalink = vi.fn();
+            v.onCopyViewPermalink = onCopyViewPermalink;
+            await v.loadSingleStructure('1CRN');
+
+            // Copy 3D View Link button
+            v.element.querySelector('#btn-copy-view-link').click();
+            expect(onCopyViewPermalink).toHaveBeenCalledTimes(1);
+
+            // Open Custom Story Builder via Studio button, capture chapter, and preview tour
+            v.element.querySelector('#btn-open-story-builder').click();
+            expect(v.isStoryBuilderOpen).toBe(true);
+            const builderSlot = v.element.querySelector('#hud-story-builder');
+            expect(builderSlot.classList.contains('hidden')).toBe(false);
+
+            builderSlot.querySelector('#story-builder-tour-title').value = 'Crambin Custom Tour';
+            builderSlot.querySelector('#story-builder-chapter-title').value = '1. Hydrophobic Core';
+            builderSlot.querySelector('#story-builder-note').value = 'Disulfide bridges stabilize the plant seed protein.';
+            v.lastInspectedAtom = { chain: 'A', resi: 16, resn: 'CYS', x: 1, y: 2, z: 3 };
+            builderSlot.querySelector('#story-builder-capture-btn').click();
+
+            expect(v.customTourDraft.title).toBe('Crambin Custom Tour');
+            expect(v.customTourDraft.chapters).toHaveLength(1);
+            expect(v.customTourDraft.chapters[0].cameraAction.focusResi).toEqual([16]);
+
+            const snap = v.getViewerStateSnapshot();
+            expect(snap.pdbs).toEqual(['1CRN']);
+            expect(snap.camera).toEqual([10, 20, 30, 1, 0, 0, 0, 1]);
+            expect(snap.customTour.title).toBe('Crambin Custom Tour');
+
+            builderSlot.querySelector('#story-builder-preview-btn').click();
+            expect(v.isStoryBuilderOpen).toBe(false);
+            expect(v.activeTour.title).toBe('Crambin Custom Tour');
+            expect(mockViewer.setView).toHaveBeenCalledWith([10, 20, 30, 1, 0, 0, 0, 1]);
+
+            // Hydrate snapshot onto fresh state (first without customTour, then with customTour)
+            v.exitStoryTour(false);
+            await v.applyViewerStateSnapshot({
+                style: 'stick',
+                colorScheme: 'hydrophobicity',
+                surface: true,
+                bg: '#FFFFFF',
+                camera: [1, 2, 3, 4, 5, 6, 7, 8],
+                hiddenKeys: ['chain:B'],
+            });
+            expect(v.currentStyle).toBe('stick');
+            expect(v.currentColorScheme).toBe('hydrophobicity');
+            expect(v.isSurfaceVisible).toBe(true);
+            expect(v.hiddenKeys.has('chain:B')).toBe(true);
+            expect(mockViewer.setView).toHaveBeenCalledWith([1, 2, 3, 4, 5, 6, 7, 8]);
+
+            await v.applyViewerStateSnapshot({ customTour: snap.customTour });
+            expect(v.activeTour.title).toBe('Crambin Custom Tour');
+            v.exitStoryTour(false);
+
+            // Start & complete the 2-step 1CRN Protein Detective Mission
+            const { PROTEIN_DETECTIVE_MISSIONS } = await import('../proteinMissions.js');
+            const crambinMission = PROTEIN_DETECTIVE_MISSIONS.find(m => m.pdbId === '1CRN');
+            await v.startDetectiveMission(crambinMission);
+            expect(v.activeMission.id).toBe(crambinMission.id);
+            expect(v.activeMissionStep).toBe(0);
+
+            v.setStyleRepresentation('ballstick');
+            expect(v.activeMissionStep).toBe(1);
+            expect(v.isMissionCompleted).toBe(false);
+
+            v.toggleSurface(true);
+            expect(v.isMissionCompleted).toBe(true);
+            expect(v.element.querySelector('#hud-mission-tracker').textContent).toContain('Atomic Architect');
+
+            v.exitDetectiveMission();
+            expect(v.activeMission).toBeNull();
         });
     });
 });

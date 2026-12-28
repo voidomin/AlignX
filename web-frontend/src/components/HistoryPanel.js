@@ -1,4 +1,4 @@
-import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, fetchRunsTrend } from '../api';
+import { fetchHistory, getShareLink, deleteRun, clearAllHistory, updateRunNotes, updateRunPinned, fetchRunsTrend } from '../api';
 import { escapeHtml } from '../escapeHtml';
 import { showToast, showConfirmDialog } from '../utils/toast';
 
@@ -232,14 +232,16 @@ export class HistoryPanel {
             // innerHTML template).
             div.innerHTML = `
                 <div class="flex justify-between items-center">
-                    <div class="flex items-center gap-4">
+                    <div class="flex items-center gap-3 flex-wrap">
                         <span class="px-1.5 py-0.5 rounded-md bg-surface border border-border-subtle font-mono text-[10px] text-secondary uppercase" data-field="type"></span>
+                        <span class="hidden px-1.5 py-0.5 rounded-md bg-accent-muted border border-accent/30 font-mono text-[10px] text-accent uppercase" data-field="pinned-badge">Pinned</span>
                         <span class="font-body-sm font-bold text-primary group-hover:text-accent font-mono" data-field="id"></span>
                         <div class="flex gap-1" data-field="pids"></div>
                     </div>
-                    <div class="flex items-center gap-4">
+                    <div class="flex items-center gap-3 flex-wrap">
                         <span class="text-[10px] font-medium capitalize" data-field="status"></span>
                         <span class="font-label-sm text-[10px] text-secondary" data-field="time"></span>
+                        ${this.isSharedView ? '' : '<button class="pin-run-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted"></button>'}
                         ${this.isSharedView ? '' : '<button class="notes-toggle-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted">Notes &amp; tags</button>'}
                         <button class="share-run-btn font-label-sm text-label-sm text-secondary hover:text-accent transition-colors underline decoration-dotted">Share</button>
                         ${this.isSharedView ? '' : '<button class="delete-run-btn font-label-sm text-label-sm text-secondary hover:text-error transition-colors underline decoration-dotted">Delete</button>'}
@@ -258,6 +260,16 @@ export class HistoryPanel {
 
             div.querySelector('[data-field="type"]').textContent = runTypeLabel;
             div.querySelector('[data-field="id"]').textContent = run.id;
+            const pinnedBadge = div.querySelector('[data-field="pinned-badge"]');
+            pinnedBadge?.classList.toggle('hidden', !run.pinned);
+            const pinBtn = div.querySelector('.pin-run-btn');
+            if (pinBtn) {
+                pinBtn.textContent = run.pinned ? 'Unpin' : 'Pin';
+                pinBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    void this._togglePin(run);
+                });
+            }
             const statusEl = div.querySelector('[data-field="status"]');
             const status = run.status || "success";
             statusEl.textContent = status;
@@ -360,6 +372,24 @@ export class HistoryPanel {
 
             container.appendChild(div);
         });
+    }
+
+    async _togglePin(run) {
+        const nextPinned = !run.pinned;
+        try {
+            await updateRunPinned(run.id, nextPinned);
+            run.pinned = nextPinned;
+            this.runsList.sort((a, b) => {
+                const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+                if (pinDiff !== 0) return pinDiff;
+                return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
+            });
+            this._applySearchFilter();
+            showToast(nextPinned ? 'Run pinned to top.' : 'Run unpinned.', 'info');
+        } catch (err) {
+            console.error('Failed to toggle run pin:', err);
+            showToast(err.message || 'Failed to update pin status.', 'error');
+        }
     }
 
     // Renders the tag badges + note preview under one run's row - called

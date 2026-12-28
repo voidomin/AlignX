@@ -2,6 +2,7 @@ import { fetchSuggestions, isValidPdbId, fetchValidation, fetchQc, fetchClashSco
 import { escapeHtml } from '../escapeHtml';
 import { QUICK_START_EXAMPLES } from '../quickStartExamples';
 import { STORY_TOURS } from '../storyTours';
+import { PROTEIN_DETECTIVE_MISSIONS } from '../proteinMissions';
 import { getExperienceMode, onExperienceModeChange } from '../utils/experienceMode';
 import { DiscoveryPanel } from './DiscoveryPanel';
 
@@ -62,6 +63,9 @@ export class WorkspaceTab {
         this.onSuperimposeTopHits = props.onSuperimposeTopHits || null;
         this.onSearchByText = props.onSearchByText || null;
         this.onStartStoryTour = props.onStartStoryTour || null;
+        this.onStartMission = props.onStartMission || null;
+        this.onExportSessionBundle = props.onExportSessionBundle || null;
+        this.onImportSessionBundle = props.onImportSessionBundle || null;
         this.isSharedView = Boolean(props.isSharedView);
         this._unsubscribeMode = onExperienceModeChange(() => {
             if (this.element) {
@@ -147,6 +151,15 @@ export class WorkspaceTab {
                             <button id="workspace-toggle-predict-btn" type="button" aria-expanded="${this.predictInputVisible}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
                                 <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
                                 <span>Predict (ESMFold)</span>
+                            </button>
+                            <button id="workspace-import-bundle-btn" type="button" title="Import a saved .structscope.json session bundle" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-secondary hover:text-primary hover:border-border transition-colors">
+                                <span class="material-symbols-outlined text-[14px]">folder_open</span>
+                                <span>Open Session</span>
+                            </button>
+                            <input id="workspace-import-bundle-input" type="file" accept=".json,.structscope.json" aria-label="Import a .structscope.json session bundle" class="hidden"/>
+                            <button id="workspace-export-bundle-btn" type="button" title="Save active workspace, 3D view &amp; story tour as a portable .structscope.json file" class="hidden items-center gap-1 px-2.5 py-1 rounded-md border border-border-subtle bg-surface-raised text-[11px] font-label-sm text-accent hover:border-accent transition-colors">
+                                <span class="material-symbols-outlined text-[14px]">save</span>
+                                <span>Save Session</span>
                             </button>
                         </div>
                     </div>
@@ -416,6 +429,23 @@ export class WorkspaceTab {
 
         this.element.querySelector('#workspace-run-qc-btn').addEventListener('click', () => { void this.runQcOnAll(); });
 
+        const importBundleBtn = this.element.querySelector('#workspace-import-bundle-btn');
+        const importBundleInput = this.element.querySelector('#workspace-import-bundle-input');
+        const exportBundleBtn = this.element.querySelector('#workspace-export-bundle-btn');
+        importBundleBtn?.addEventListener('click', () => importBundleInput?.click());
+        importBundleInput?.addEventListener('change', async () => {
+            const file = importBundleInput.files?.[0];
+            importBundleInput.value = '';
+            if (!file || !this.onImportSessionBundle) return;
+            try {
+                const text = await file.text();
+                await this.onImportSessionBundle(text);
+            } catch (err) {
+                setInputFeedback(err?.message || 'Could not import session bundle.');
+            }
+        });
+        exportBundleBtn?.addEventListener('click', () => this.onExportSessionBundle?.());
+
         const toggleBatchBtn = this.element.querySelector('#workspace-toggle-batch-add-btn');
         const batchContainer = this.element.querySelector('#workspace-batch-add-container');
         const batchInput = this.element.querySelector('#workspace-batch-pdb-input');
@@ -595,27 +625,29 @@ export class WorkspaceTab {
 
     _syncShowcaseTabsUI() {
         if (!this.element) return;
-        const demosPanel = this.element.querySelector('#workspace-quick-start');
-        const toursPanel = this.element.querySelector('#workspace-story-tours');
-        const demosTabBtn = this.element.querySelector('#showcase-tab-demos');
-        const toursTabBtn = this.element.querySelector('#showcase-tab-tours');
-        const showTours = this.activeShowcaseTab === 'tours';
-
-        if (demosPanel) demosPanel.classList.toggle('hidden', showTours);
-        if (toursPanel) toursPanel.classList.toggle('hidden', !showTours);
-
+        const panels = {
+            demos: this.element.querySelector('#workspace-quick-start'),
+            tours: this.element.querySelector('#workspace-story-tours'),
+            missions: this.element.querySelector('#workspace-detective-missions'),
+        };
+        const tabs = {
+            demos: this.element.querySelector('#showcase-tab-demos'),
+            tours: this.element.querySelector('#showcase-tab-tours'),
+            missions: this.element.querySelector('#showcase-tab-missions'),
+        };
         const activeCls = ['bg-accent-muted', 'text-accent', 'border-accent/40'];
         const idleCls = ['text-secondary', 'hover:text-primary', 'border-transparent'];
-        if (demosTabBtn) {
-            demosTabBtn.setAttribute('aria-selected', String(!showTours));
-            activeCls.forEach(c => demosTabBtn.classList.toggle(c, !showTours));
-            idleCls.forEach(c => demosTabBtn.classList.toggle(c, showTours));
-        }
-        if (toursTabBtn) {
-            toursTabBtn.setAttribute('aria-selected', String(showTours));
-            activeCls.forEach(c => toursTabBtn.classList.toggle(c, showTours));
-            idleCls.forEach(c => toursTabBtn.classList.toggle(c, !showTours));
-        }
+
+        Object.entries(panels).forEach(([key, panel]) => {
+            panel?.classList.toggle('hidden', key !== this.activeShowcaseTab);
+        });
+        Object.entries(tabs).forEach(([key, btn]) => {
+            if (!btn) return;
+            const isActive = key === this.activeShowcaseTab;
+            btn.setAttribute('aria-selected', String(isActive));
+            activeCls.forEach(c => btn.classList.toggle(c, isActive));
+            idleCls.forEach(c => btn.classList.toggle(c, !isActive));
+        });
     }
 
     _renderWorkflowGuide() {
@@ -745,6 +777,35 @@ export class WorkspaceTab {
         });
     }
 
+    _renderMissionsSection(container) {
+        const missionsContainer = container.querySelector('#workspace-detective-missions');
+        if (!missionsContainer) return;
+        PROTEIN_DETECTIVE_MISSIONS.forEach(mission => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'detective-mission-btn group text-left p-3.5 rounded-lg bg-surface border border-border-subtle hover:border-accent hover:bg-surface-raised transition-all duration-150 flex flex-col gap-1 shadow-sm';
+            btn.innerHTML = `
+                <div class="flex items-center justify-between w-full">
+                    <span class="inline-flex items-center gap-1.5 font-label-md text-label-md font-semibold text-primary group-hover:text-accent transition-colors">
+                        <span class="material-symbols-outlined text-[18px] text-accent">${escapeHtml(mission.icon)}</span>
+                        ${escapeHtml(mission.title)}
+                    </span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-accent-muted text-accent">${escapeHtml(mission.tag)}</span>
+                </div>
+                <span class="font-body-sm text-body-sm text-secondary line-clamp-2">${escapeHtml(mission.summary)}</span>
+                <span class="font-mono text-[10px] text-muted mt-0.5">PDB ${escapeHtml(mission.pdbId)} &middot; ${mission.steps.length} Interactive Clue${mission.steps.length === 1 ? '' : 's'}</span>
+            `;
+            btn.addEventListener('click', () => {
+                if (this.onStartMission) {
+                    this.onStartMission(mission);
+                } else {
+                    this.onAddPDB?.(mission.pdbId);
+                }
+            });
+            missionsContainer.appendChild(btn);
+        });
+    }
+
     refreshPDBList() {
         if (!this.element) return;
 
@@ -757,6 +818,12 @@ export class WorkspaceTab {
 
         const runBtn = this.element.querySelector('#workspace-run-btn');
         if (runBtn) runBtn.classList.toggle('hidden', this.selectedPDBs.length < 2);
+        const exportBundleBtn = this.element.querySelector('#workspace-export-bundle-btn');
+        if (exportBundleBtn) {
+            const hasStructures = this.selectedPDBs.length > 0;
+            exportBundleBtn.classList.toggle('hidden', !hasStructures);
+            exportBundleBtn.classList.toggle('inline-flex', hasStructures);
+        }
 
         const qcSummary = this.element.querySelector('#workspace-qc-summary');
         const qcKey = this.selectedPDBs.join(',');
@@ -816,10 +883,15 @@ export class WorkspaceTab {
                                 <span class="material-symbols-outlined text-[13px]">auto_stories</span>
                                 3D Story Tours (${STORY_TOURS.length})
                             </button>
+                            <button type="button" id="showcase-tab-missions" role="tab" aria-selected="false" class="px-2.5 py-1 rounded text-[11px] font-label-sm border transition-colors inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">mystery</span>
+                                Detective Missions (${PROTEIN_DETECTIVE_MISSIONS.length})
+                            </button>
                         </div>
                     </div>
                     <div id="workspace-quick-start" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left"></div>
                     <div id="workspace-story-tours" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left"></div>
+                    <div id="workspace-detective-missions" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full text-left"></div>
                 </div>
             `;
             container.querySelector('#showcase-tab-demos')?.addEventListener('click', () => {
@@ -830,7 +902,12 @@ export class WorkspaceTab {
                 this.activeShowcaseTab = 'tours';
                 this._syncShowcaseTabsUI();
             });
+            container.querySelector('#showcase-tab-missions')?.addEventListener('click', () => {
+                this.activeShowcaseTab = 'missions';
+                this._syncShowcaseTabsUI();
+            });
             this._renderStoryToursSection(container);
+            this._renderMissionsSection(container);
             this._syncShowcaseTabsUI();
             if (!this.isSharedView && !getOnboardingDismissed()) {
                 const hint = document.createElement('div');

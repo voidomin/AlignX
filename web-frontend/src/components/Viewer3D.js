@@ -17,6 +17,7 @@ import {
     renderStoryTourOverlay,
 } from '../utils/viewerOverlays';
 import { onExperienceModeChange } from '../utils/experienceMode';
+import { doesEventCompleteMissionStep, renderMissionOverlayInto } from '../proteinMissions';
 import { showToast } from '../utils/toast';
 import { escapeHtml } from '../escapeHtml';
 
@@ -120,10 +121,17 @@ export class Viewer3D {
     rawSinglePdbData = null;
     rawSingleFormat = 'pdb';
 
+    customTourDraft = null;
+    isStoryBuilderOpen = false;
+    activeMission = null;
+    activeMissionStep = 0;
+    isMissionCompleted = false;
+
     constructor(props = {}) {
         this.onAtomSelect = props.onAtomSelect || null;
         this.onQuickPreviewPdb = props.onQuickPreviewPdb || null;
         this.onFetchClinvar = props.onFetchClinvar || null;
+        this.onCopyViewPermalink = props.onCopyViewPermalink || null;
         this._unsubscribeMode = onExperienceModeChange(() => {
             this._refreshColorLegend();
             if (this.lastInspectedAtom) {
@@ -265,6 +273,17 @@ export class Viewer3D {
                                         <span>Export 2× Publication PNG</span>
                                     </button>
                                 </div>
+                                <div class="flex flex-col gap-1.5 pt-2 border-t border-border-subtle">
+                                    <span class="font-label-sm text-secondary uppercase tracking-wider">Share &amp; Story Studio</span>
+                                    <button type="button" id="btn-copy-view-link" class="btn-secondary py-1.5 px-2.5 rounded font-label-sm text-[11px] flex items-center justify-center gap-1">
+                                        <span class="material-symbols-outlined text-[14px]">link</span>
+                                        <span>Copy 3D View Link</span>
+                                    </button>
+                                    <button type="button" id="btn-open-story-builder" class="btn-secondary py-1.5 px-2.5 rounded font-label-sm text-[11px] flex items-center justify-center gap-1">
+                                        <span class="material-symbols-outlined text-[14px]">auto_stories</span>
+                                        <span>Author Custom 3D Story</span>
+                                    </button>
+                                </div>
                             </div>
                         </details>
                     </div>
@@ -385,6 +404,8 @@ export class Viewer3D {
 
             <!-- Docked Story Tour / Ensemble Scrubber / Residue Inspector Drawer (below canvas so 3D protein & HUD stay unobstructed) -->
             <div id="viewer-bottom-drawer" class="relative z-20 shrink-0 rounded-b-lg">
+                <div id="hud-mission-tracker" class="hidden bg-surface border-t border-accent/40 p-3 flex flex-col gap-1.5"></div>
+                <div id="hud-story-builder" class="hidden bg-surface border-t border-accent/40 p-3 flex flex-col gap-2"></div>
                 <div id="hud-ensemble-player" class="hidden bg-surface border-t border-border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5"></div>
                 <div id="hud-story-tour" class="hidden bg-surface border-t border-accent/40 p-3.5 rounded-b-lg flex flex-col gap-2 max-h-[245px] overflow-y-auto"></div>
                 <div id="hud-inspect-card" class="hidden bg-surface border-t border-border p-3 rounded-b-lg flex flex-col gap-1.5 max-h-[245px] overflow-y-auto"></div>
@@ -563,14 +584,11 @@ export class Viewer3D {
 
     _syncBottomDrawer() {
         const canvasContainer = this.element?.querySelector('[id="3d-canvas-container"]');
-        const ensembleBar = this.element?.querySelector('#hud-ensemble-player');
-        const tourSlot = this.element?.querySelector('#hud-story-tour');
-        const inspectCard = this.element?.querySelector('#hud-inspect-card');
-        const hasDrawerContent = Boolean(
-            (ensembleBar && !ensembleBar.classList.contains('hidden')) ||
-            (tourSlot && !tourSlot.classList.contains('hidden')) ||
-            (inspectCard && !inspectCard.classList.contains('hidden'))
-        );
+        const slots = ['#hud-mission-tracker', '#hud-story-builder', '#hud-ensemble-player', '#hud-story-tour', '#hud-inspect-card'];
+        const hasDrawerContent = slots.some(sel => {
+            const el = this.element?.querySelector(sel);
+            return Boolean(el && !el.classList.contains('hidden'));
+        });
         if (canvasContainer) {
             canvasContainer.classList.toggle('rounded-b-lg', !hasDrawerContent);
         }
@@ -697,6 +715,16 @@ export class Viewer3D {
             const picker = el.querySelector('#viewer-studio-picker');
             if (picker) picker.open = false;
         });
+        el.querySelector('#btn-copy-view-link')?.addEventListener('click', () => {
+            const picker = el.querySelector('#viewer-studio-picker');
+            if (picker) picker.open = false;
+            this.onCopyViewPermalink?.();
+        });
+        el.querySelector('#btn-open-story-builder')?.addEventListener('click', () => {
+            const picker = el.querySelector('#viewer-studio-picker');
+            if (picker) picker.open = false;
+            this.openStoryBuilder();
+        });
     }
 
     toggleSurface(forceState) {
@@ -721,6 +749,7 @@ export class Viewer3D {
         toggleSurfaceBtn?.classList.toggle('text-primary', this.isSurfaceVisible);
         toggleSurfaceBtn?.setAttribute('aria-pressed', String(this.isSurfaceVisible));
         this.viewer.render();
+        this._notifyMissionEvent({ type: 'surface', visible: this.isSurfaceVisible });
     }
 
     _getModelHalfSpan() {
@@ -814,6 +843,7 @@ export class Viewer3D {
         this.currentStyle = style;
         this._updateStylePickerUI();
         this.resetCartoonStyles();
+        this._notifyMissionEvent({ type: 'style', style });
     }
 
     _effectiveChainFor(structure) {
@@ -860,6 +890,7 @@ export class Viewer3D {
             }
         }
         this.resetCartoonStyles();
+        this._notifyMissionEvent({ type: 'colorScheme', scheme });
     }
 
     async loadMissenseScores() {
@@ -2009,6 +2040,22 @@ export class Viewer3D {
         return null;
     }
 
+    _focusTourStepCamera(act, sel) {
+        const hasExplicitView = Array.isArray(act.cameraView);
+        if (sel) {
+            const highlightStyle = act.focusHetatm
+                ? { stick: { color: HIGHLIGHT_COLOR, radius: 0.38 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.45 } }
+                : { stick: { color: HIGHLIGHT_COLOR, radius: 0.42 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.55 }, cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 } };
+            this.viewer.addStyle?.(sel, highlightStyle);
+            if (!hasExplicitView) this.viewer.zoomTo(sel);
+        } else if (act.zoomAll && !hasExplicitView) {
+            this.viewer.zoomTo();
+        }
+        if (hasExplicitView) {
+            this.viewer.setView?.(act.cameraView);
+        }
+    }
+
     _applyTourStep(stepIndex) {
         if (!this.activeTour) return;
         this.activeTourStep = stepIndex;
@@ -2038,15 +2085,7 @@ export class Viewer3D {
         }
 
         const sel = this._resolveTourTargetSelection(act);
-        if (sel) {
-            const highlightStyle = act.focusHetatm
-                ? { stick: { color: HIGHLIGHT_COLOR, radius: 0.38 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.45 } }
-                : { stick: { color: HIGHLIGHT_COLOR, radius: 0.42 }, sphere: { color: HIGHLIGHT_COLOR, scale: 0.55 }, cartoon: { color: HIGHLIGHT_COLOR, opacity: 1.0 } };
-            this.viewer.addStyle?.(sel, highlightStyle);
-            this.viewer.zoomTo(sel);
-        } else if (act.zoomAll) {
-            this.viewer.zoomTo();
-        }
+        this._focusTourStepCamera(act, sel);
         this.viewer.render();
     }
 
@@ -2415,6 +2454,277 @@ export class Viewer3D {
         );
     }
 
+    getViewerStateSnapshot() {
+        return {
+            pdbs: this.structures.map(s => s.pdbId),
+            style: this.currentStyle,
+            colorScheme: this.currentColorScheme,
+            surface: this.isSurfaceVisible,
+            surfaceType: this.surfaceType,
+            surfaceColor: this.surfaceColorMode,
+            bg: this.canvasBg,
+            camera: this.viewer?.getView?.() || null,
+            hiddenKeys: [...this.hiddenKeys],
+            customTour: this.getActiveOrDraftCustomTour(),
+        };
+    }
+
+    getActiveOrDraftCustomTour() {
+        if (this.customTourDraft?.chapters?.length) return this.customTourDraft;
+        if (this.activeTour?.isCustom && this.activeTour?.chapters?.length) return this.activeTour;
+        return null;
+    }
+
+    _applyBasicSnapshotFields(snapshot) {
+        if (snapshot.bg) {
+            this.canvasBg = snapshot.bg;
+            this.viewer?.setBackgroundColor?.(snapshot.bg);
+        }
+        if (snapshot.style && STYLE_OPTIONS.some(o => o.key === snapshot.style)) {
+            this.currentStyle = snapshot.style;
+            this._updateStylePickerUI();
+        }
+        if (snapshot.surfaceType) this.surfaceType = snapshot.surfaceType;
+        if (snapshot.surfaceColor) this.surfaceColorMode = snapshot.surfaceColor;
+        if (Array.isArray(snapshot.hiddenKeys)) {
+            this.hiddenKeys = new Set(snapshot.hiddenKeys);
+        }
+    }
+
+    async applyViewerStateSnapshot(snapshot) {
+        if (!snapshot || typeof snapshot !== 'object') return;
+        this._applyBasicSnapshotFields(snapshot);
+
+        const validScheme = snapshot.colorScheme && COLOR_SCHEME_OPTIONS.some(o => o.key === snapshot.colorScheme);
+        if (validScheme) {
+            await this.setColorScheme(snapshot.colorScheme);
+        } else {
+            this.resetCartoonStyles();
+        }
+        if (snapshot.surface) {
+            this.toggleSurface(true);
+        }
+        if (Array.isArray(snapshot.camera)) {
+            this.viewer?.setView?.(snapshot.camera);
+            this.viewer?.render();
+        }
+        if (snapshot.customTour?.chapters?.length) {
+            this.customTourDraft = snapshot.customTour;
+            this.activeTour = { ...snapshot.customTour, isCustom: true };
+            this.activeTourStep = 0;
+            this._applyTourStep(0);
+        }
+    }
+
+    openStoryBuilder() {
+        const currentPdb = this.structures[0]?.pdbId || 'CUSTOM';
+        if (!this.customTourDraft || this.customTourDraft.pdbId !== currentPdb) {
+            this.customTourDraft = {
+                id: `custom-${currentPdb.toLowerCase()}`,
+                isCustom: true,
+                title: `${currentPdb} Guided Tour`,
+                pdbId: currentPdb,
+                icon: 'auto_stories',
+                chapters: [],
+            };
+        }
+        this.isStoryBuilderOpen = true;
+        this._renderStoryBuilderDrawer();
+    }
+
+    closeStoryBuilder() {
+        this.isStoryBuilderOpen = false;
+        const slot = this.element?.querySelector('#hud-story-builder');
+        if (slot) {
+            slot.classList.add('hidden');
+            slot.innerHTML = '';
+        }
+        this._syncBottomDrawer();
+    }
+
+    captureCustomStoryChapter({ tourTitle = '', chapterTitle = '', storyNote = '' } = {}) {
+        const currentPdb = this.structures[0]?.pdbId || 'CUSTOM';
+        if (!this.customTourDraft) {
+            this.openStoryBuilder();
+        }
+        if (tourTitle.trim()) {
+            this.customTourDraft.title = tourTitle.trim();
+        }
+        this.customTourDraft.pdbId = currentPdb;
+        const nextNum = this.customTourDraft.chapters.length + 1;
+        const atom = this.lastInspectedAtom;
+        const cameraAction = {
+            style: this.currentStyle,
+            colorScheme: this.currentColorScheme,
+            surface: this.isSurfaceVisible,
+            showHetatms: this.showHetatms,
+            cameraView: this.viewer?.getView?.() || null,
+            focusResi: typeof atom?.resi === 'number' ? [atom.resi] : null,
+            chain: atom?.chain || null,
+        };
+        this.customTourDraft.chapters.push({
+            title: chapterTitle.trim() || `${nextNum}. Viewpoint ${nextNum}`,
+            kidStory: storyNote.trim() || `Captured ${this.currentStyle} view (${this.currentColorScheme} coloring).`,
+            deepDive: atom
+                ? `Focused on ${atom.resn || 'residue'} #${atom.resi} (Chain ${atom.chain || 'A'}).`
+                : `Structure ${currentPdb} · representation: ${this.currentStyle}, color: ${this.currentColorScheme}.`,
+            cameraAction,
+        });
+        this._renderStoryBuilderDrawer();
+        return this.customTourDraft;
+    }
+
+    previewCustomStoryTour() {
+        if (!this.customTourDraft?.chapters?.length) return;
+        this.closeStoryBuilder();
+        this.activeTour = { ...this.customTourDraft, isCustom: true };
+        this.activeTourStep = 0;
+        this._applyTourStep(0);
+    }
+
+    _renderStoryBuilderDrawer() {
+        const slot = this.element?.querySelector('#hud-story-builder');
+        if (!slot || !this.isStoryBuilderOpen || !this.customTourDraft) return;
+        slot.classList.remove('hidden');
+        slot.innerHTML = '';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between gap-2';
+        const heading = document.createElement('span');
+        heading.className = 'font-label-sm text-[11px] uppercase tracking-wider text-accent font-semibold';
+        heading.textContent = `Custom 3D Story Builder (${this.customTourDraft.chapters.length} Chapters)`;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.id = 'story-builder-close-btn';
+        closeBtn.className = 'text-secondary hover:text-primary text-[11px]';
+        closeBtn.textContent = 'Close';
+        closeBtn.addEventListener('click', () => this.closeStoryBuilder());
+        header.appendChild(heading);
+        header.appendChild(closeBtn);
+        slot.appendChild(header);
+
+        const inputsGrid = document.createElement('div');
+        inputsGrid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-1.5';
+        const tourInput = document.createElement('input');
+        tourInput.id = 'story-builder-tour-title';
+        tourInput.type = 'text';
+        tourInput.value = this.customTourDraft.title;
+        tourInput.placeholder = 'Tour title';
+        tourInput.className = 'bg-surface-raised border border-border-subtle rounded px-2 py-1 font-body-sm text-[11px] text-primary';
+        const chapInput = document.createElement('input');
+        chapInput.id = 'story-builder-chapter-title';
+        chapInput.type = 'text';
+        chapInput.placeholder = `Chapter ${this.customTourDraft.chapters.length + 1} title (e.g. Active Site)`;
+        chapInput.className = 'bg-surface-raised border border-border-subtle rounded px-2 py-1 font-body-sm text-[11px] text-primary';
+        inputsGrid.appendChild(tourInput);
+        inputsGrid.appendChild(chapInput);
+        slot.appendChild(inputsGrid);
+
+        const noteInput = document.createElement('input');
+        noteInput.id = 'story-builder-note';
+        noteInput.type = 'text';
+        noteInput.placeholder = 'Teaching note or scientific observation for this 3D camera angle…';
+        noteInput.className = 'bg-surface-raised border border-border-subtle rounded px-2 py-1 font-body-sm text-[11px] text-primary';
+        slot.appendChild(noteInput);
+
+        const actions = document.createElement('div');
+        actions.className = 'flex flex-wrap items-center justify-between gap-2 pt-1';
+
+        const captureBtn = document.createElement('button');
+        captureBtn.type = 'button';
+        captureBtn.id = 'story-builder-capture-btn';
+        captureBtn.className = 'btn-primary px-2.5 py-1 rounded font-label-sm text-[11px]';
+        captureBtn.textContent = '+ Capture 3D Chapter';
+        captureBtn.addEventListener('click', () => {
+            this.captureCustomStoryChapter({
+                tourTitle: tourInput.value,
+                chapterTitle: chapInput.value,
+                storyNote: noteInput.value,
+            });
+            showToast(`Captured chapter ${this.customTourDraft.chapters.length}!`, 'success');
+        });
+        actions.appendChild(captureBtn);
+
+        const rightBtns = document.createElement('div');
+        rightBtns.className = 'flex items-center gap-1.5';
+        const hasChapters = this.customTourDraft.chapters.length > 0;
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.id = 'story-builder-preview-btn';
+        playBtn.disabled = !hasChapters;
+        playBtn.className = 'btn-secondary px-2.5 py-1 rounded font-label-sm text-[11px] disabled:opacity-40';
+        playBtn.textContent = 'Play Tour';
+        playBtn.addEventListener('click', () => this.previewCustomStoryTour());
+        rightBtns.appendChild(playBtn);
+
+        const shareBtn = document.createElement('button');
+        shareBtn.type = 'button';
+        shareBtn.id = 'story-builder-share-btn';
+        shareBtn.disabled = !hasChapters;
+        shareBtn.className = 'btn-secondary px-2.5 py-1 rounded font-label-sm text-[11px] disabled:opacity-40';
+        shareBtn.textContent = 'Copy Tour Link';
+        shareBtn.addEventListener('click', () => this.onCopyViewPermalink?.());
+        rightBtns.appendChild(shareBtn);
+
+        actions.appendChild(rightBtns);
+        slot.appendChild(actions);
+        this._syncBottomDrawer();
+    }
+
+    async startDetectiveMission(mission) {
+        if (!mission?.pdbId) return;
+        const ok = await this.loadSingleStructure(mission.pdbId);
+        if (!ok) return;
+        this.activeMission = mission;
+        this.activeMissionStep = 0;
+        this.isMissionCompleted = false;
+        this._renderMissionTracker();
+    }
+
+    exitDetectiveMission() {
+        this.activeMission = null;
+        this.activeMissionStep = 0;
+        this.isMissionCompleted = false;
+        const slot = this.element?.querySelector('#hud-mission-tracker');
+        if (slot) {
+            slot.classList.add('hidden');
+            slot.innerHTML = '';
+        }
+        this._syncBottomDrawer();
+    }
+
+    _notifyMissionEvent(event) {
+        if (!this.activeMission || this.isMissionCompleted) return;
+        const step = this.activeMission.steps[this.activeMissionStep];
+        if (!doesEventCompleteMissionStep(step, event)) return;
+
+        if (this.activeMissionStep + 1 >= this.activeMission.steps.length) {
+            this.isMissionCompleted = true;
+            showToast(`Badge Earned: ${this.activeMission.rewardBadge}!`, 'success');
+        } else {
+            this.activeMissionStep += 1;
+        }
+        this._renderMissionTracker();
+    }
+
+    _renderMissionTracker() {
+        const slot = this.element?.querySelector('#hud-mission-tracker');
+        if (!slot) return;
+        renderMissionOverlayInto(slot, {
+            mission: this.activeMission,
+            stepIndex: this.activeMissionStep,
+            completed: this.isMissionCompleted,
+            onFocusHint: (focus) => {
+                if (focus?.chain && focus?.resi) {
+                    this.highlightResidues({ [focus.chain]: focus.resi });
+                }
+            },
+            onClose: () => this.exitDetectiveMission(),
+        });
+        this._syncBottomDrawer();
+    }
+
     resetCartoonStyles() {
         if (!this.viewer) return;
         this._applyAllLoadedStyles();
@@ -2450,6 +2760,7 @@ export class Viewer3D {
         if (!this.activeTour) {
             this._renderInspectorOverlay(atom);
         }
+        this._notifyMissionEvent({ type: 'inspect', chain: atom.chain, resi: atom.resi, resn: atom.resn });
     }
 
     _renderInspectorOverlay(atom) {
@@ -2556,6 +2867,7 @@ export class Viewer3D {
         }));
 
         this.viewer.render();
+        this._notifyMissionEvent({ type: 'measure', distance });
     }
 
     _clearMeasurement() {
@@ -2620,6 +2932,8 @@ export class Viewer3D {
         this._hideErrorBanner();
         this._hideInspectorOverlay();
         this._hideEnsemblePlayer();
+        this.closeStoryBuilder();
+        this.exitDetectiveMission();
         this.exitStoryTour(false);
         if (this.isSpinning && this.viewer) {
             this.viewer.spin(false);

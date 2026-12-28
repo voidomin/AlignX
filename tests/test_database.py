@@ -517,3 +517,46 @@ class TestLegacyDatabaseMigration:
             "run_1", "Run 1", ["4RLT"], Path("results/run_1"), session_id="sess-1"
         )
         assert db.get_all_runs(session_id="sess-1")[0]["id"] == "run_1"
+
+    def test_offloads_heavy_results_blob_and_orders_pinned_runs_first(self, tmp_path):
+        db = HistoryDatabase(str(tmp_path / "slim_pins.db"))
+        db.save_run(
+            "run_older",
+            "Older Run",
+            ["4RLT", "3UG9"],
+            Path("results/run_older"),
+            metadata={
+                "notes": "benchmark",
+                "results": {
+                    "stats": {"mean_rmsd": 1.25},
+                    "heatmap_fig": {"data": [1, 2, 3]},
+                },
+            },
+        )
+        db.save_run(
+            "run_newer",
+            "Newer Run",
+            ["1EMA", "2B3P"],
+            Path("results/run_newer"),
+            metadata={"results": {"stats": {"mean_rmsd": 0.65}}},
+        )
+
+        # List view strips heavy results blob from runs.metadata while keeping summary stats
+        listed = db.get_all_runs()
+        assert "results" not in listed[0]["metadata"]
+        assert listed[0]["metadata"]["stats"]["mean_rmsd"] == 0.65
+
+        # Full single-run fetch re-hydrates metadata.results seamlessly
+        full = db.get_run("run_older")
+        assert full is not None
+        assert full["metadata"]["results"]["heatmap_fig"] == {"data": [1, 2, 3]}
+
+        # Pinning older run anchors it above newer unpinned run
+        assert db.set_run_pinned("run_older", True) is True
+        reordered = db.get_all_runs()
+        assert reordered[0]["id"] == "run_older"
+        assert reordered[0]["pinned"] is True
+
+        # Deleting run cleans up both tables
+        assert db.delete_run("run_older") is True
+        assert db.get_run("run_older") is None
