@@ -183,11 +183,12 @@ def parse_direct_variant_token(query: str) -> tuple[str, int, str] | None:
 def _match_ebi_feature_by_rsid(
     features: list[dict[str, Any]], rsid_lower: str
 ) -> tuple[str, int, str] | None:
-    candidates: list[tuple[int, str, int, str]] = []
+    candidates: list[tuple[int, int, int, str, int, str]] = []
     for feat in features:
+        xrefs = feat.get("xrefs") or []
         has_rsid = any(
             isinstance(x, dict) and str(x.get("id") or "").lower() == rsid_lower
-            for x in (feat.get("xrefs") or [])
+            for x in xrefs
         )
         if not has_rsid:
             continue
@@ -202,18 +203,32 @@ def _match_ebi_feature_by_rsid(
             and mut in _STANDARD_AA_SET
         ):
             tier = classify_variant_tier(feat)
-            candidates.append((_TIER_PRIORITY[tier], wt, pos, mut))
+            disease_count = len(_extract_feature_diseases(feat))
+            clinvar_count = sum(
+                1
+                for x in xrefs
+                if isinstance(x, dict) and str(x.get("name") or "").lower() == "clinvar"
+            )
+            candidates.append(
+                (_TIER_PRIORITY[tier], disease_count, clinvar_count, wt, pos, mut)
+            )
 
     if not candidates:
         return None
-    candidates.sort(key=lambda item: -item[0])
-    _, wt, pos, mut = candidates[0]
+    candidates.sort(key=lambda item: (-item[0], -item[1], -item[2]))
+    _, _, _, wt, pos, mut = candidates[0]
     return wt, pos, mut
 
 
 def _extract_hgvsp_strings_from_hit(
     hit: dict[str, Any], target_accession: str | None
 ) -> list[str]:
+    dbnsfp = hit.get("dbnsfp") or {}
+    if isinstance(dbnsfp, dict) and _dbnsfp_mismatches_accession(
+        dbnsfp, target_accession
+    ):
+        return []
+
     strings: list[str] = []
     clinvar = hit.get("clinvar") or {}
     if isinstance(clinvar, dict):
@@ -224,10 +239,7 @@ def _extract_hgvsp_strings_from_hit(
         elif isinstance(coding_p, str):
             strings.append(coding_p)
 
-    dbnsfp = hit.get("dbnsfp") or {}
-    if isinstance(dbnsfp, dict) and not _dbnsfp_mismatches_accession(
-        dbnsfp, target_accession
-    ):
+    if isinstance(dbnsfp, dict):
         hgvsp = dbnsfp.get("hgvsp")
         if isinstance(hgvsp, list):
             strings.extend(str(s) for s in hgvsp)
@@ -550,31 +562,16 @@ class VariantLandscapeService:
 
         return per_residue, disease_counts, mapped_count
 
-    async def resolve_variant_query(
+    async def _resolve_on_chain(
         self,
-        query: str,
+        cleaned: str,
         pdb_id: str,
         chain: str,
+        accession: str,
         source: str,
         annotation_aggregator: Any,
         client: httpx.AsyncClient,
     ) -> dict[str, Any]:
-        """Resolves a clinical variant string (`rs334`, `p.Glu6Val`, `E6V`)
-        onto `(author_resi, mutant_residue, uniprot_position)` for `pdb_id`
-        chain `chain`. Raises `ValueError` for invalid query syntax and
-        `LookupError` when the variant or structure residue cannot be mapped."""
-        cleaned = (query or "").strip()
-        if not cleaned or len(cleaned) > 80:
-            raise ValueError("Enter a variant such as rs334, p.Glu6Val, or E6V.")
-
-        accession = await annotation_aggregator._resolve_structure_accession(
-            pdb_id, chain, source, client, None
-        )
-        if not accession:
-            raise LookupError(
-                f"Could not resolve a UniProt accession for {pdb_id} chain {chain}."
-            )
-
         wt, raw_pos, mut, from_rsid = await self._parse_or_fetch_substitution(
             cleaned, accession, client
         )
@@ -602,6 +599,7 @@ class VariantLandscapeService:
         )
         return {
             "accession": accession,
+            "chain": chain,
             "resi": author_resi,
             "uniprot_position": uniprot_pos,
             "wildtype_residue": wt,
@@ -609,6 +607,84 @@ class VariantLandscapeService:
             "mature_peptide_offset": mature_offset,
             "resolution_note": note,
         }
+
+    async def _try_sibling_pdb_chains(
+        self,
+        cleaned: str,
+        pdb_id: str,
+        original_chain: str,
+        original_accession: str,
+        annotation_aggregator: Any,
+        client: httpx.AsyncClient,
+    ) -> dict[str, Any] | None:
+        if not hasattr(annotation_aggregator, "resolve_pdb_chain_accessions"):
+            return None
+        chain_map = await annotation_aggregator.resolve_pdb_chain_accessions(
+            pdb_id, client
+        )
+        seen_accessions = {original_accession.upper()}
+        for sib_chain, sib_acc in chain_map.items():
+            if not sib_acc or sib_acc.upper() in seen_accessions:
+                continue
+            seen_accessions.add(sib_acc.upper())
+            try:
+                resolved = await self._resolve_on_chain(
+                    cleaned,
+                    pdb_id,
+                    sib_chain,
+                    sib_acc,
+                    "pdb",
+                    annotation_aggregator,
+                    client,
+                )
+            except LookupError:
+                continue
+            resolved["resolution_note"] = (
+                f"Auto-matched to {pdb_id} chain {sib_chain} ({sib_acc}) — "
+                f"chain {original_chain} is {original_accession}. "
+                f"{resolved['resolution_note']}"
+            )
+            return resolved
+        return None
+
+    async def resolve_variant_query(
+        self,
+        query: str,
+        pdb_id: str,
+        chain: str,
+        source: str,
+        annotation_aggregator: Any,
+        client: httpx.AsyncClient,
+    ) -> dict[str, Any]:
+        """Resolves a clinical variant string (`rs334`, `p.Glu6Val`, `E6V`)
+        onto `(chain, author_resi, mutant_residue, uniprot_position)` for
+        `pdb_id`. If a multi-chain PDB entry's requested chain doesn't carry
+        the variant (e.g. `rs334` queried on `4HHB` chain `A` when `HBB` is
+        chain `B`), automatically checks sibling chains in the same PDB entry."""
+        cleaned = (query or "").strip()
+        if not cleaned or len(cleaned) > 80:
+            raise ValueError("Enter a variant such as rs334, p.Glu6Val, or E6V.")
+
+        accession = await annotation_aggregator._resolve_structure_accession(
+            pdb_id, chain, source, client, None
+        )
+        if not accession:
+            raise LookupError(
+                f"Could not resolve a UniProt accession for {pdb_id} chain {chain}."
+            )
+
+        try:
+            return await self._resolve_on_chain(
+                cleaned, pdb_id, chain, accession, source, annotation_aggregator, client
+            )
+        except LookupError:
+            if source == "pdb":
+                sib = await self._try_sibling_pdb_chains(
+                    cleaned, pdb_id, chain, accession, annotation_aggregator, client
+                )
+                if sib is not None:
+                    return sib
+            raise
 
     async def _parse_or_fetch_substitution(
         self,
@@ -639,7 +715,34 @@ class VariantLandscapeService:
         return wt, pos, mut, None
 
     @staticmethod
+    def _match_uniprot_position_in_sequence(
+        wt: str,
+        raw_pos: int,
+        sequence: str,
+        residue_map: dict[int, int] | None,
+    ) -> tuple[int | None, bool]:
+        if 1 <= raw_pos <= len(sequence) and sequence[raw_pos - 1] == wt:
+            return raw_pos, False
+        if (
+            sequence.startswith("M")
+            and 1 <= raw_pos + 1 <= len(sequence)
+            and sequence[raw_pos] == wt
+        ):
+            return raw_pos + 1, True
+        if residue_map:
+            inv_map = {auth: up for up, auth in residue_map.items()}
+            cand_up = inv_map.get(raw_pos)
+            if (
+                cand_up
+                and 1 <= cand_up <= len(sequence)
+                and sequence[cand_up - 1] == wt
+            ):
+                return cand_up, False
+        return None, False
+
+    @classmethod
     def _align_position(
+        cls,
         *,
         wt: str,
         raw_pos: int,
@@ -655,25 +758,14 @@ class VariantLandscapeService:
         prefix = f"Resolved {from_rsid} → " if from_rsid else "Resolved "
 
         if sequence:
-            direct_ok = 1 <= raw_pos <= len(sequence) and sequence[raw_pos - 1] == wt
-            mature_ok = (
-                not direct_ok
-                and sequence.startswith("M")
-                and 1 <= raw_pos + 1 <= len(sequence)
-                and sequence[raw_pos] == wt
+            matched_pos, mature_offset = cls._match_uniprot_position_in_sequence(
+                wt, raw_pos, sequence, residue_map
             )
-            if mature_ok:
-                uniprot_pos = raw_pos + 1
-                mature_offset = True
-            elif not direct_ok and residue_map:
-                inv_map = {auth: up for up, auth in residue_map.items()}
-                cand_up = inv_map.get(raw_pos)
-                if (
-                    cand_up
-                    and 1 <= cand_up <= len(sequence)
-                    and sequence[cand_up - 1] == wt
-                ):
-                    uniprot_pos = cand_up
+            if matched_pos is None:
+                raise LookupError(
+                    f"Wildtype residue {wt} at position {raw_pos} does not match {pdb_id} chain {chain}."
+                )
+            uniprot_pos = matched_pos
 
         author_resi = (
             uniprot_pos if residue_map is None else residue_map.get(uniprot_pos)

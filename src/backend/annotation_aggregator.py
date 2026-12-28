@@ -432,20 +432,16 @@ class AnnotationAggregator:
                     chain_accessions[mapped_chain] = accession.upper()
         return chain_accessions
 
-    async def resolve_pdb_uniprot_accession(
+    async def resolve_pdb_chain_accessions(
         self,
         pdb_id: str,
-        chain_id: str,
         client: httpx.AsyncClient,
         cache: dict[str, dict[str, str | None]] | None = None,
-    ) -> str | None:
-        """Resolves a (PDB entry, chain) pair to a UniProt accession via
-        PDBe's SIFTS mapping API. `cache` (keyed by pdb_id -> {chain_id:
-        accession}) lets one aggregate_for_hits() call avoid re-fetching the
-        same entry's mapping for multiple hits/chains that share it (common,
-        since a well-studied protein is often deposited many times)."""
+    ) -> dict[str, str]:
+        """Returns the full `{chain_id: uniprot_accession}` SIFTS mapping for
+        a PDB entry (cached under `sifts:{pdb_id}`)."""
         if cache is not None and pdb_id in cache:
-            return cache[pdb_id].get(chain_id)
+            return {k: v for k, v in cache[pdb_id].items() if v}
 
         async def _fetch() -> dict[str, str | None]:
             try:
@@ -467,6 +463,20 @@ class AnnotationAggregator:
 
         if cache is not None:
             cache[pdb_id] = chain_accessions
+        return {k: v for k, v in chain_accessions.items() if v}
+
+    async def resolve_pdb_uniprot_accession(
+        self,
+        pdb_id: str,
+        chain_id: str,
+        client: httpx.AsyncClient,
+        cache: dict[str, dict[str, str | None]] | None = None,
+    ) -> str | None:
+        """Resolves a (PDB entry, chain) pair to a UniProt accession via
+        PDBe's SIFTS mapping API."""
+        chain_accessions = await self.resolve_pdb_chain_accessions(
+            pdb_id, client, cache
+        )
         return chain_accessions.get(chain_id)
 
     @staticmethod
@@ -1079,6 +1089,67 @@ class AnnotationAggregator:
             f"clinvar:{gene}:{variant_notation}", "clinvar", _fetch
         )
 
+    @staticmethod
+    def _coerce_scalar_float(raw: Any) -> float | None:
+        if isinstance(raw, list):
+            for item in raw:
+                val = AnnotationAggregator._coerce_scalar_float(item)
+                if val is not None:
+                    return val
+            return None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return float(raw)
+        return None
+
+    @staticmethod
+    def _extract_revel_score(dbnsfp: dict[str, Any]) -> float | None:
+        revel = dbnsfp.get("revel")
+        if isinstance(revel, list):
+            for entry in revel:
+                if isinstance(entry, dict):
+                    val = AnnotationAggregator._coerce_scalar_float(entry.get("score"))
+                    if val is not None:
+                        return val
+            return None
+        if isinstance(revel, dict):
+            return AnnotationAggregator._coerce_scalar_float(revel.get("score"))
+        return None
+
+    @staticmethod
+    def _aa_matches_substitution(aa_raw: Any, wt_upper: str, mut_upper: str) -> bool:
+        entries = aa_raw if isinstance(aa_raw, list) else [aa_raw]
+        return any(
+            isinstance(item, dict)
+            and item.get("ref") == wt_upper
+            and item.get("alt") == mut_upper
+            for item in entries
+        )
+
+    @classmethod
+    def _extract_gnomad_match(
+        cls, hit: dict[str, Any], wt_upper: str, mut_upper: str
+    ) -> dict[str, float | None] | None:
+        dbnsfp = hit.get("dbnsfp")
+        if not isinstance(dbnsfp, dict):
+            return None
+        if not cls._aa_matches_substitution(dbnsfp.get("aa"), wt_upper, mut_upper):
+            return None
+        exome_af = cls._coerce_scalar_float(
+            ((hit.get("gnomad_exome") or {}).get("af") or {}).get("af")
+            if isinstance(hit.get("gnomad_exome"), dict)
+            else None
+        )
+        genome_af = cls._coerce_scalar_float(
+            ((hit.get("gnomad_genome") or {}).get("af") or {}).get("af")
+            if isinstance(hit.get("gnomad_genome"), dict)
+            else None
+        )
+        return {
+            "af_exome": exome_af,
+            "af_genome": genome_af,
+            "revel_score": cls._extract_revel_score(dbnsfp),
+        }
+
     async def fetch_gnomad_frequency(
         self,
         gene: str,
@@ -1089,25 +1160,9 @@ class AnnotationAggregator:
     ) -> dict[str, Any] | None:
         """Real gnomAD population allele frequency plus REVEL pathogenicity
         score for a specific protein substitution, via myvariant.info's
-        keyless query API - both are independent signals from ClinVar/
-        AlphaMissense (a variant can be common in the population yet still
-        flagged pathogenic by a predictor, or vice versa, and REVEL is
-        itself a separately-validated ensemble predictor distinct from
-        AlphaMissense, so agreement/disagreement between the two is
-        informative). One gene+position query can return several distinct
-        genomic hits (different codon-level substitutions can produce the
-        same amino-acid change) - each hit is filtered by its own
-        dbnsfp.aa.ref/alt to the one actually matching wildtype_residue/
-        mutant_residue rather than assuming the top-scored hit is the
-        wanted one; if more than one genomic hit still matches (codon
-        degeneracy), the one with the highest exome allele frequency is
-        used, since that's the predominant real-world observation (REVEL's
-        own score is protein-position-based, not codon-based, so it's
-        identical across codon-degenerate hits regardless of which one
-        wins this tie-break). Returns None if myvariant.info has no
-        matching record or the request fails - population frequency/REVEL
-        data not existing for a given substitution is common and expected,
-        not an error."""
+        keyless query API."""
+        wt_upper = wildtype_residue.upper()
+        mut_upper = mutant_residue.upper()
 
         async def _fetch() -> dict[str, Any] | None:
             try:
@@ -1123,42 +1178,28 @@ class AnnotationAggregator:
                     return None
                 hits = response.json().get("hits") or []
 
-                matches = []
-                for hit in hits:
-                    dbnsfp = hit.get("dbnsfp") or {}
-                    aa = dbnsfp.get("aa") or {}
-                    if (
-                        aa.get("ref") == wildtype_residue.upper()
-                        and aa.get("alt") == mutant_residue.upper()
-                    ):
-                        exome_af = (
-                            (hit.get("gnomad_exome") or {}).get("af") or {}
-                        ).get("af")
-                        genome_af = (
-                            (hit.get("gnomad_genome") or {}).get("af") or {}
-                        ).get("af")
-                        revel_score = (dbnsfp.get("revel") or {}).get("score")
-                        matches.append(
-                            {
-                                "af_exome": exome_af,
-                                "af_genome": genome_af,
-                                "revel_score": revel_score,
-                            }
-                        )
+                matches = [
+                    match
+                    for hit in hits
+                    if isinstance(hit, dict)
+                    and (match := self._extract_gnomad_match(hit, wt_upper, mut_upper))
+                    is not None
+                ]
                 if not matches:
                     return None
 
                 return max(
-                    matches, key=lambda m: m["af_exome"] if m["af_exome"] else -1
+                    matches,
+                    key=lambda m: m["af_exome"] if m["af_exome"] is not None else -1.0,
                 )
-            except httpx.HTTPError as e:
+            except (httpx.HTTPError, ValueError, TypeError) as e:
                 logger.warning(
                     f"gnomAD/myvariant.info lookup failed for {sanitize_for_log(gene)} "
-                    f"{sanitize_for_log(wildtype_residue)}{position}{sanitize_for_log(mutant_residue)}: {e}"
+                    f"{sanitize_for_log(wt_upper)}{position}{sanitize_for_log(mut_upper)}: {e}"
                 )
                 return None
 
-        cache_key = f"gnomad:{gene}:{wildtype_residue.upper()}{position}{mutant_residue.upper()}"
+        cache_key = f"gnomad:{gene}:{wt_upper}{position}{mut_upper}"
         return await self._get_or_fetch(cache_key, "gnomad", _fetch)
 
     async def resolve_accession(

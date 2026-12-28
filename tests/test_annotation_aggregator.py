@@ -2524,6 +2524,36 @@ class TestFetchGnomadFrequency:
             )
         assert result is None
 
+    @pytest.mark.asyncio
+    @patch("src.backend.annotation_aggregator.httpx.AsyncClient.get")
+    async def test_handles_list_shaped_dbnsfp_aa_and_revel_scores(self, mock_get):
+        mock_get.return_value = _mock_response(
+            status_code=200,
+            json_data={
+                "hits": [
+                    {
+                        "dbnsfp": {
+                            "aa": [
+                                {"ref": "E", "alt": "A"},
+                                {"ref": "E", "alt": "V"},
+                            ],
+                            "revel": [{"score": [0.535, 0.54]}],
+                        },
+                        "gnomad_exome": {"af": {"af": [0.00348]}},
+                        "gnomad_genome": {"af": {"af": 0.0115}},
+                    }
+                ]
+            },
+        )
+        aggregator = AnnotationAggregator()
+        async with httpx.AsyncClient() as client:
+            result = await aggregator.fetch_gnomad_frequency("HBB", "E", 7, "V", client)
+        assert result == {
+            "af_exome": pytest.approx(0.00348),
+            "af_genome": pytest.approx(0.0115),
+            "revel_score": pytest.approx(0.535),
+        }
+
 
 class TestResolveAccession:
 
