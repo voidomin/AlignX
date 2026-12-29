@@ -171,6 +171,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Return a structured 500 JSON response inside FastAPI's exception layer
+    so CORSMiddleware still attaches Access-Control-Allow-Origin headers
+    instead of browsers masking 500s as CORS failures."""
+    logger.exception(
+        f"Unhandled server error on {sanitize_for_log(request.url.path)}: {exc}"
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
 # API key auth for /api/* routes. Disabled (open access) when ALIGNX_API_KEY
 # is unset, so local development works unchanged out of the box.
 _ALIGNX_API_KEY = os.environ.get("ALIGNX_API_KEY")
@@ -3096,21 +3108,50 @@ async def get_mutation_impact(
             else None
         )
 
-        clinvar = None
-        gnomad = None
         gene = summary.get("gene")
-        if gene and wildtype_residue:
+
+        async def _safe_clinvar():
+            if not (gene and wildtype_residue):
+                return None
             variant_notation = (
                 f"{wildtype_residue.upper()}{uniprot_position}{mutant.upper()}"
             )
-            clinvar = await annotation_aggregator.fetch_clinvar_significance(
+            return await annotation_aggregator.fetch_clinvar_significance(
                 gene, variant_notation, client
             )
-            gnomad = await annotation_aggregator.fetch_gnomad_frequency(
+
+        async def _safe_gnomad():
+            if not (gene and wildtype_residue):
+                return None
+            return await annotation_aggregator.fetch_gnomad_frequency(
                 gene, wildtype_residue, uniprot_position, mutant, client
             )
 
-        features = await annotation_aggregator.fetch_uniprot_features(accession, client)
+        async def _safe_alphamissense():
+            try:
+                return await asyncio.wait_for(
+                    annotation_aggregator.fetch_alphamissense_scores(accession, client),
+                    timeout=8.0,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"AlphaMissense lookup timed out or failed for {sanitize_for_log(accession)}: {e}"
+                )
+                return {}
+
+        clinvar_res, gnomad_res, features_res, am_res = await asyncio.gather(
+            _safe_clinvar(),
+            _safe_gnomad(),
+            annotation_aggregator.fetch_uniprot_features(accession, client),
+            _safe_alphamissense(),
+            return_exceptions=True,
+        )
+
+        clinvar = None if isinstance(clinvar_res, BaseException) else clinvar_res
+        gnomad = None if isinstance(gnomad_res, BaseException) else gnomad_res
+        features = [] if isinstance(features_res, BaseException) else features_res
+        am_scores = {} if isinstance(am_res, BaseException) else am_res
+
         known_variant = next(
             (
                 f
@@ -3122,9 +3163,6 @@ async def get_mutation_impact(
         )
 
         alphamissense = None
-        am_scores = await annotation_aggregator.fetch_alphamissense_scores(
-            accession, client
-        )
         am_entry = am_scores.get(str(uniprot_position))
         if am_entry:
             alphamissense = am_entry["scores"].get(mutant.upper())
@@ -3294,9 +3332,10 @@ async def resolve_variant_impact(
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    resolved_chain = resolved.get("chain") or chain
     impact = await get_mutation_impact(
         pdb_id=pdb_id,
-        chain=chain,
+        chain=resolved_chain,
         resi=resolved["resi"],
         mutant=resolved["mutant_residue"],
     )

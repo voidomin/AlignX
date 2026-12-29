@@ -223,5 +223,77 @@ class TestVariantLandscapeService:
             )
 
         agg.resolve_uniprot_residue_mapping = AsyncMock(return_value={1: 1})
+        agg.resolve_pdb_chain_accessions = AsyncMock(return_value={"A": "P15056"})
         with pytest.raises(LookupError, match="not crystallized"):
             await svc.resolve_variant_query("V600E", "4HHB", "A", "pdb", agg, client)
+
+    async def test_prefers_disease_rich_allele_and_auto_matches_sibling_pdb_chain(self):
+        svc = VariantLandscapeService({})
+        client = AsyncMock(spec=httpx.AsyncClient)
+        agg = MagicMock()
+        agg._resolve_structure_accession = AsyncMock(return_value="P69905")
+        agg.resolve_pdb_chain_accessions = AsyncMock(
+            return_value={"A": "P69905", "B": "P68871"}
+        )
+        agg.fetch_uniprot_gene_and_sequence = AsyncMock(
+            side_effect=lambda acc, _c: {
+                "P69905": {"gene": "HBA1", "sequence": "MVLSPADKTNVKAAWGKVGA"},
+                "P68871": {"gene": "HBB", "sequence": "MVHLTPEEKSAVTALWGKVN"},
+            }[acc]
+        )
+        agg.resolve_uniprot_residue_mapping = AsyncMock(
+            return_value={i + 1: i for i in range(1, 20)}
+        )
+
+        # Chain A (P69905) returns no EBI/MyVariant hit for rs334;
+        # Chain B (P68871) has tri-allelic rs334 (E7A vs disease-rich E7V)
+        client.get.side_effect = [
+            _mock_response(200, {"features": []}),
+            _mock_response(
+                200,
+                {
+                    "hits": [
+                        {
+                            "clinvar": {"hgvs": {"protein": "NP_000509.1:p.Glu7Val"}},
+                            "dbnsfp": {"uniprot": {"acc": "P68871"}},
+                        }
+                    ]
+                },
+            ),
+            _mock_response(
+                200,
+                {
+                    "features": [
+                        {
+                            "begin": "7",
+                            "end": "7",
+                            "wildType": "E",
+                            "mutatedType": "A",
+                            "clinicalSignificances": [{"type": "Pathogenic"}],
+                            "xrefs": [{"name": "dbSNP", "id": "rs334"}],
+                        },
+                        {
+                            "begin": "7",
+                            "end": "7",
+                            "wildType": "E",
+                            "mutatedType": "V",
+                            "clinicalSignificances": [{"type": "Pathogenic"}],
+                            "association": [
+                                {"name": "Sickle cell disease", "disease": True}
+                            ],
+                            "xrefs": [
+                                {"name": "dbSNP", "id": "rs334"},
+                                {"name": "ClinVar", "id": "RCV000016286"},
+                            ],
+                        },
+                    ]
+                },
+            ),
+        ]
+
+        res = await svc.resolve_variant_query("rs334", "4HHB", "A", "pdb", agg, client)
+        assert res["chain"] == "B"
+        assert res["accession"] == "P68871"
+        assert res["resi"] == 6
+        assert res["mutant_residue"] == "V"
+        assert "Auto-matched to 4HHB chain B" in res["resolution_note"]
